@@ -349,12 +349,14 @@ btnConfig = new Button
                 Font = new Font("Microsoft YaHei UI", 9f),
                 Cursor = Cursors.Hand
             };
-            btnReset.FlatAppearance.BorderSize = 0;
-            btnReset.FlatAppearance.BorderColor = Theme.Border;
-            btnReset.Click += delegate
-            {
-                tplBox.Text = "[{size}-{resolution}-{duration}]";
-            };
+           btnReset.FlatAppearance.BorderSize = 0;
+           btnReset.FlatAppearance.BorderColor = Theme.Border;
+           btnReset.FlatAppearance.MouseOverBackColor = Theme.Panel;
+           btnReset.FlatAppearance.MouseDownBackColor = Theme.Panel;
+           btnReset.Click += delegate
+           {
+               tplBox.Text = "[{size}-{resolution}-{duration}]";
+           };
             tplBorder.Controls.Add(btnReset);
             InitContextButton();
             bar = new Panel
