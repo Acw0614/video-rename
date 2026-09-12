@@ -18,104 +18,6 @@ using VideoRename;
 
 namespace VideoRename
 {
-    // ---------------- 程序入口 ----------------
-    static class Program
-    {
-        [DllImport("user32.dll")]
-        static extern bool SetProcessDPIAware();
-
-        [DllImport("user32.dll")]
-        static extern bool SetProcessDpiAwarenessContext(IntPtr value);
-
-        [DllImport("user32.dll")]
-        static extern bool GetWindowRect(IntPtr h, out Rectangle r);
-
-        [DllImport("user32.dll")]
-        static extern uint GetDpiForWindow(IntPtr h);
-
-        [STAThread]
-        static int Main(string[] args)
-        {
-            try {
-                if (!SetProcessDpiAwarenessContext(new IntPtr(-4)))
-                    SetProcessDPIAware();
-            } catch { try { SetProcessDPIAware(); } catch { } }
-
-            List<string> load = args.Where(a => File.Exists(a) || Directory.Exists(a)).ToList();
-
-            bool autorun = Environment.GetEnvironmentVariable("VR_AUTORUN") == "1";
-
-            if (load.Count > 0 && !autorun) {
-                return SilentRunner.Process(load);
-            }
-
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
-            using Mutex instanceMutex = new Mutex(true, "VideoRename.SingleInstance.8F4A7C2E-6B9C-4E1B-9E3B-4F5A1B7C9D10", out bool createdNew);
-            if (!createdNew)
-            {
-                foreach (Process existing in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(Environment.ProcessPath)))
-                {
-                    try { if (existing.Id != Environment.ProcessId && existing.MainWindowHandle != IntPtr.Zero) existing.CloseMainWindow(); } catch { }
-                }
-            }
-            Application.Run(new MainForm(load));
-            instanceMutex.ReleaseMutex();
-            return 0;
-        }
-    }
-
-    // ---------------- 静默运行（拖拽到图标） ----------------
-    static class SilentRunner
-    {
-        public static int Process(List<string> paths)
-        {
-            var config = AppConfig.Load();
-            var videos = new List<string>();
-            var images = new List<string>();
-
-            foreach (string p in paths) {
-                if (Directory.Exists(p)) {
-                    foreach (string f in Directory.EnumerateFiles(p, "*.*", SearchOption.TopDirectoryOnly)) {
-                        string ext = Path.GetExtension(f).ToLower();
-                        if (Media.VIDEO_EXT.Contains(ext)) videos.Add(f);
-                        else if (Media.IMAGE_EXT.Contains(ext)) images.Add(f);
-                    }
-                } else {
-                    string ext = Path.GetExtension(p).ToLower();
-                    if (Media.VIDEO_EXT.Contains(ext)) videos.Add(p);
-                    else if (Media.IMAGE_EXT.Contains(ext)) images.Add(p);
-                }
-            }
-
-            if (videos.Count == 0) return 2;
-
-string cover = null;
-            if (images.Count > 0) {
-                cover = images[0];
-            } else if (config.CoverImage.Length > 0 && File.Exists(config.CoverImage)) {
-                cover = config.CoverImage;
-            }
-            
-            int ok = 0, fail = 0;
-            for (int i = 0; i < videos.Count; i++) {
-                string v = videos[i];
-                if (cover != null) {
-                    if (!Media.SetCover(v, cover)) { fail++; continue; }
-                }
-                string skip;
-                string newName = Media.BuildNewName(v, config.NameTemplate, out skip);
-                if (newName == null) { fail++; continue; }
-
-                string newPath = Path.Combine(Path.GetDirectoryName(v), newName);
-                if (newPath == v || File.Exists(newPath)) { fail++; continue; }
-
-                try { File.Move(v, newPath); ok++; } catch { fail++; }
-            }
-            return ok > 0 ? 0 : 1;
-        }
-    }
-
     internal class MainForm : Form
     {
         private const string APP_VERSION = "v1.5";
@@ -368,7 +270,7 @@ btnConfig = new Button
            {
                ShowConfig();
            };
-            header.Controls.Add(btnConfig);
+            base.Controls.Add(btnConfig);
             btnContext = new Button
             {
                 Text = "清空",
@@ -557,7 +459,6 @@ btnConfig = new Button
             btnMax.SetBounds(w - 68, 14, 20, 20);
             btnClose.SetBounds(w - 40, 14, 20, 20);
            darkBtn.SetBounds(w - 124, 14, 20, 20);
-            btnConfig.SetBounds(w - 176, 14, 48, 20);
 
             dropZone.SetBounds(24, 96, w - 48, 50);
 
@@ -571,22 +472,26 @@ btnConfig = new Button
             
            const int btnGap = 10;
            const int rightMargin = 24;
+           const int btnConfigWidth = 60;
            const int btnContextWidth = 60;
            const int btnRestoreWidth = 96;
            const int btnRunWidth = 128;
+           const int tplMinWidth = 120;
+           const int resetWidth = 60;
 
             int tplBorderLeft = 24;
-            int btnRestoreLeft = tplBorderLeft + Math.Max(160, w - 48 - btnGap - btnRestoreWidth - btnContextWidth - btnGap - btnRunWidth - btnGap) + btnGap;
-            int btnClearLeft = btnRestoreLeft + btnRestoreWidth + btnGap;
-            int tplBorderWidth = btnRestoreLeft - tplBorderLeft - btnGap;
+            int btnConfigLeft = tplBorderLeft + Math.Max(tplMinWidth, w - rightMargin - btnRunWidth - btnGap - btnRestoreWidth - btnGap - btnContextWidth - btnGap - btnConfigWidth - btnGap - 24) + btnGap;
+            int btnContextLeft = btnConfigLeft + btnConfigWidth + btnGap;
+            int btnRestoreLeft = btnContextLeft + btnContextWidth + btnGap;
+            int tplBorderWidth = btnConfigLeft - tplBorderLeft - btnGap;
 
            tplBorder.SetBounds(tplBorderLeft, btnRowY, tplBorderWidth, 36);
-           tplBox.SetBounds(4, 5, tplBorderWidth - 64, 20);
-           btnReset.SetBounds(tplBorderWidth - 64, 2, 60, 32);
+           tplBox.SetBounds(4, 5, Math.Max(20, tplBorderWidth - resetWidth - 8), 20);
+           btnReset.SetBounds(tplBorderWidth - resetWidth - 4, 2, resetWidth, 32);
 
+           btnConfig.SetBounds(btnConfigLeft, btnRowY, btnConfigWidth, 36);
+           btnContext.SetBounds(btnContextLeft, btnRowY, btnContextWidth, 36);
            btnRestoreCover.SetBounds(btnRestoreLeft, btnRowY, btnRestoreWidth, 36);
-           btnContext.SetBounds(btnClearLeft, btnRowY, btnContextWidth, 36);
-
            btnRun.SetBounds(w - rightMargin - btnRunWidth, btnRowY, btnRunWidth, 36);
 
             int barW = bar.Width > 0 ? bar.Width : w;
@@ -876,8 +781,8 @@ btnConfig = new Button
             // Stop all entrance animations to prevent timer ticks from fighting with layout
            foreach (CardControl card in cards)
                card.StopEntranceAnimation();
-            int cardWidth = cardsPanel.ClientSize.Width - 4;
-            int x = Math.Max(0, (cardsPanel.ClientSize.Width - cardWidth) / 2);
+            int cardWidth = cardsPanel.ClientSize.Width;
+            int x = 0;
             int y = 0;
             foreach (CardControl card in cards)
             {

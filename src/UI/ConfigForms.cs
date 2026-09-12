@@ -1270,14 +1270,14 @@ private void UpdateTimeDisplay(double value)
            };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));  // Column 0: Input
             
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100F));   // Column 1: Button
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120F));   // Column 1: Button
            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 35F));   // Label 1: 命名模板
-           layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40F));   // Template row
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44F));   // Template row
            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 50F));   // Tip row
            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 35F));   // Label 2: 默认封面图片
-           layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40F));   // Cover row
-          layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 50F));   // Buttons row
-           layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40F));   // OK button row
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44F));   // Cover row
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44F));   // Buttons row
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44F));   // OK button row
 
 
             // Row 0: 命名模板 label

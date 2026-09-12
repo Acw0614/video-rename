@@ -7,9 +7,13 @@
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <Version>1.0.0</Version>
-    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="src\Core\AppBootstrap.cs" />
+    <Compile Include="src\Core\Config.cs" />
+    <Compile Include="src\Core\FileOperations.cs" />
+    <Compile Include="src\Core\Theme.cs" />
     <Compile Include="src\Core\Media.cs" />
     <Compile Include="src\Core\ContextMenus.cs" />
     <Compile Include="src\UI\Controls.cs" />

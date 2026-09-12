@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -16,33 +15,6 @@ using System.Windows.Forms;
 namespace VideoRename
 {
     // ---------------- 配置存储 ----------------
-    public class AppConfig
-    {
-        public string NameTemplate { get; set; } = "[{size}-{resolution}-{duration}]";
-        public string CoverImage { get; set; } = "";
-        public bool DarkMode { get; set; } = false;
-
-        const string CONFIG_FILE = "config.json";
-
-        public static AppConfig Load()
-        {
-            if (File.Exists(CONFIG_FILE)) {
-                try {
-                    var json = File.ReadAllText(CONFIG_FILE);
-                    return JsonSerializer.Deserialize<AppConfig>(json);
-                } catch { }
-            }
-            return new AppConfig();
-        }
-
-        public void Save()
-        {
-            try {
-                File.WriteAllText(CONFIG_FILE, JsonSerializer.Serialize(this));
-            } catch { }
-        }
-    }
-
     // ---------------- 重命名结果 ----------------
     public class RenameResult { public bool ok; public string msg; public string newPath; }
 
@@ -53,30 +25,6 @@ namespace VideoRename
         public bool isImage, hasCover;
         public int width, height; public double duration;
         public string resolution, size, durationStr;
-    }
-
-    // ---------------- 主题 ----------------
-    public static class Theme
-    {
-        public static bool Dark = false;
-        public static Color Back = Color.FromArgb(245, 245, 245);
-        public static Color BG = Color.FromArgb(245, 245, 245);
-        public static Color Panel = Color.White;
-        public static Color Border = Color.FromArgb(220, 220, 220);
-        public static Color Text = Color.FromArgb(30, 30, 30);
-        public static Color Title = Color.FromArgb(30, 30, 30);
-        public static Color Dim = Color.FromArgb(120, 120, 120);
-        public static Color Dimmer = Color.FromArgb(160, 160, 160);
-        public static Color Drop = Color.FromArgb(235, 235, 235);
-        public static Color Gold = Color.FromArgb(200, 160, 0);
-        public static Color Accent = Color.FromArgb(0, 120, 215);
-        public static Color Err = Color.FromArgb(200, 60, 60);
-        public static Color Ok = Color.FromArgb(40, 160, 80);
-
-       public static void Toggle() { Dark = !Dark; if (Dark) ApplyDark(); else ApplyLight(); }
-        public static void Apply() { if (Dark) ApplyDark(); else ApplyLight(); }
-                private static void ApplyLight() { Back = Color.FromArgb(245, 245, 245); BG = Back; Panel = Color.White; Border = Color.FromArgb(220, 220, 220); Text = Color.FromArgb(30, 30, 30); Title = Text; Dim = Color.FromArgb(120, 120, 120); Dimmer = Color.FromArgb(160, 160, 160); Drop = Color.FromArgb(235, 235, 235); }
-                private static void ApplyDark() { Back = Color.FromArgb(32, 32, 32); BG = Back; Panel = Color.FromArgb(42, 42, 42); Border = Color.FromArgb(60, 60, 60); Text = Color.FromArgb(230, 230, 230); Title = Text; Dim = Color.FromArgb(140, 140, 140); Dimmer = Color.FromArgb(100, 100, 100); Drop = Color.FromArgb(45, 45, 45); }
     }
 
     // ---------------- 媒体处理核心 ----------------
@@ -422,53 +370,16 @@ public static int FindCoverStreamIndex(string ffprobe, string file)
                                         p.WaitForExit();
                                     }
                 if (!File.Exists(tmp)) { LastError = $"ffmpeg未生成输出文件 (视频存在={File.Exists(video)} 图片存在={File.Exists(image)})"; return false; }
-                // Retry file replacement to handle locked files (thumbnails, Explorer, etc.)
-                bool replaced = false;
-                Exception lastEx = null;
-                for (int attempt = 0; attempt < 15 && !replaced; attempt++)
+                if (!FileOperations.ReplaceWithRetry(tmp, video))
                 {
-                    if (attempt > 0) Thread.Sleep(500);
-                    try
-                    {
-                        File.SetAttributes(video, FileAttributes.Normal);
-                        File.Move(tmp, video, overwrite: true);
-                        replaced = true;
-                    }
-                    catch (Exception ex)
-                    {
-                        lastEx = ex;
-                        try
-                        {
-                            File.Delete(video);
-                            File.Move(tmp, video);
-                            replaced = true;
-                        }
-                        catch (Exception ex2)
-                        {
-                            lastEx = ex2;
-                        }
-                    }
+                    try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                    LastError = $"文件替换失败: {FileOperations.LastError}";
+                    return false;
                 }
-                if (!replaced) { try { if (File.Exists(tmp)) File.Delete(tmp); } catch { } LastError = $"文件替换失败: {lastEx?.GetType().Name}: {lastEx?.Message}"; return false; }
-                // Verify cover was written
-                LastError = null; return true;
-            }
-            catch (Exception ex) { LastError = "异常: " + ex.Message; return false; }
-        }
-
-        private static bool IsVideoFileLocked(string video)
-        {
-            try
-            {
-                using (FileStream stream = new FileStream(video, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
-                {
-                }
-                return false;
-            }
-            catch
-            {
+                LastError = null;
                 return true;
             }
+            catch (Exception ex) { LastError = "异常: " + ex.Message; return false; }
         }
 
         public static string BuildNewName(string file, string template, out string skipMsg)
