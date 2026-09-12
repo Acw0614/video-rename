@@ -364,11 +364,11 @@ btnConfig = new Button
             };
             btnConfig.FlatAppearance.BorderSize = 0;
             btnConfig.FlatAppearance.BorderColor = Theme.Border;
-            btnConfig.Click += delegate
-            {
-                ShowConfig();
-            };
-            base.Controls.Add(btnConfig);
+           btnConfig.Click += delegate
+           {
+               ShowConfig();
+           };
+            header.Controls.Add(btnConfig);
             btnContext = new Button
             {
                 Text = "清空",
@@ -556,7 +556,8 @@ btnConfig = new Button
             btnMin.SetBounds(w - 96, 14, 20, 20);
             btnMax.SetBounds(w - 68, 14, 20, 20);
             btnClose.SetBounds(w - 40, 14, 20, 20);
-            darkBtn.SetBounds(w - 124, 14, 20, 20);
+           darkBtn.SetBounds(w - 124, 14, 20, 20);
+            btnConfig.SetBounds(w - 176, 14, 48, 20);
 
             dropZone.SetBounds(24, 96, w - 48, 50);
 
@@ -570,14 +571,12 @@ btnConfig = new Button
             
            const int btnGap = 10;
            const int rightMargin = 24;
-           const int btnConfigWidth = 68;
-            const int btnContextWidth = 60;
-            const int btnRestoreWidth = 96;
-            const int btnRunWidth = 128;
+           const int btnContextWidth = 60;
+           const int btnRestoreWidth = 96;
+           const int btnRunWidth = 128;
 
-            btnConfig.SetBounds(24, btnRowY, btnConfigWidth, 36);
             int tplBorderLeft = 24;
-            int btnRestoreLeft = tplBorderLeft + Math.Max(160, w - 48 - btnConfigWidth - btnGap - btnRestoreWidth - btnContextWidth - btnGap - btnRunWidth - btnGap) + btnGap;
+            int btnRestoreLeft = tplBorderLeft + Math.Max(160, w - 48 - btnGap - btnRestoreWidth - btnContextWidth - btnGap - btnRunWidth - btnGap) + btnGap;
             int btnClearLeft = btnRestoreLeft + btnRestoreWidth + btnGap;
             int tplBorderWidth = btnRestoreLeft - tplBorderLeft - btnGap;
 
@@ -875,9 +874,9 @@ btnConfig = new Button
            cardsPanel.SuspendLayout();
            cardsPanel.Controls.Clear();
             // Stop all entrance animations to prevent timer ticks from fighting with layout
-            foreach (CardControl card in cards)
-                card.StopEntranceAnimation();
-            int cardWidth = Math.Min(cardsPanel.ClientSize.Width - 4, 820);
+           foreach (CardControl card in cards)
+               card.StopEntranceAnimation();
+            int cardWidth = cardsPanel.ClientSize.Width - 4;
             int x = Math.Max(0, (cardsPanel.ClientSize.Width - cardWidth) / 2);
             int y = 0;
             foreach (CardControl card in cards)

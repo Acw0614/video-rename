@@ -50,7 +50,7 @@ namespace VideoRename.Tests
         private const string FfprobeScript = @"
 $video = $args[$args.Length - 1]
 if ($env:VideoRenameTestFfprobeFail -eq '1') { exit 1 }
-$jsonFile = Join-Path $video '.json'
+$jsonFile = $video + '.json'
 $json = Get-Content -Path $jsonFile -Raw
 [Console]::Out.Write($json)
 exit 0
@@ -61,8 +61,8 @@ $log = $env:VideoRenameTestFfmpegLog
 if ($log) { Add-Content -Path $log -Value ('ffmpeg ' + ($args -join ' ')) }
 if ($env:VideoRenameTestFfmpegFail -eq '1') { exit 1 }
 $output = $args[$args.Length - 1]
-if ($output -match '\.mp4$') { Set-Content -Path $output -Value 'fake output' }
-elseif ($output -match '\.jpg$') { Set-Content -Path $output -Value 'fake frame' }
+if ($output -match '\.mp4$') { [IO.File]::WriteAllText($output, 'fake output') }
+elseif ($output -match '\.jpg$') { [IO.File]::WriteAllText($output, 'fake frame') }
 exit 0
 ";
 

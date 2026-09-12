@@ -15,29 +15,29 @@ namespace VideoRename.Tests
             {
                 string video = tools.WriteVideo("no_cover.mp4", tools.StreamJson(StreamSpec.Video(0, "h264", 640, 480)));
 
-                string args = Media.GetStreamMappingArgs(tools.Ffprobe, video, out int newCoverIndex);
+               string args = Media.GetStreamMappingArgs(tools.Ffprobe, video, out int newCoverIndex);
 
-                Assert.Equal("-map 0:0 -map 1:v:0", args);
-                Assert.Equal(0, newCoverIndex);
-            }
-        }
+               Assert.Equal("-map 0:0 -map 1:v:0", args);
+                Assert.Equal(1, newCoverIndex);
+           }
+       }
 
-        [Fact]
-        public void GetStreamMappingArgs_ExistingCover_ExcludesOldCover()
+       [Fact]
+       public void GetStreamMappingArgs_ExistingCover_ExcludesOldCover()
         {
             using (var tools = new TestTools())
             {
                 string video = tools.WriteVideo("with_cover.mp4", tools.StreamJson(StreamSpec.Video(0, "h264", 640, 480), StreamSpec.Video(1, "mjpeg", 320, 240, attachedPic: true)));
 
-                string args = Media.GetStreamMappingArgs(tools.Ffprobe, video, out int newCoverIndex);
+               string args = Media.GetStreamMappingArgs(tools.Ffprobe, video, out int newCoverIndex);
 
-                Assert.Equal("-map 0:0 -map 1:v:0", args);
-                Assert.Equal(0, newCoverIndex);
-            }
-        }
+               Assert.Equal("-map 0:0 -map 1:v:0", args);
+                Assert.Equal(1, newCoverIndex);
+           }
+       }
 
-        [Fact]
-        public void GetStreamMappingArgs_AudioAndVideo_KeepsAudioAndAddsCover()
+       [Fact]
+       public void GetStreamMappingArgs_AudioAndVideo_KeepsAudioAndAddsCover()
         {
             using (var tools = new TestTools())
             {
@@ -57,15 +57,15 @@ namespace VideoRename.Tests
             {
                 string video = tools.WriteVideo("multi.mp4", tools.StreamJson(StreamSpec.Video(0, "h264", 1280, 720), StreamSpec.Video(1, "mjpeg", 320, 240, attachedPic: true), StreamSpec.Video(2, "png", 32, 32)));
 
-                string args = Media.GetStreamMappingArgs(tools.Ffprobe, video, out int newCoverIndex);
+               string args = Media.GetStreamMappingArgs(tools.Ffprobe, video, out int newCoverIndex);
 
-                Assert.Equal("-map 0:0 -map 1:v:0", args);
-                Assert.Equal(0, newCoverIndex);
-            }
-        }
+               Assert.Equal("-map 0:0 -map 1:v:0", args);
+                Assert.Equal(1, newCoverIndex);
+           }
+       }
 
-        [Fact]
-        public void GetStreamMappingArgs_FfprobeFailure_ReturnsNull()
+       [Fact]
+       public void GetStreamMappingArgs_FfprobeFailure_ReturnsNull()
         {
             using (var tools = new TestTools())
             {
