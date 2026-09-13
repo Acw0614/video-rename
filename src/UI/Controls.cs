@@ -379,7 +379,7 @@ private void LayoutButtons()
 
                 // Right-aligned buttons: [选帧封面] on top, [删除] on bottom (vertical stack)
                 // Fixed sizes avoid truncation while keeping both buttons aligned.
-                int buttonWidth = 92;
+                int buttonWidth = 116;
                 btnFrame.Size = new Size(buttonWidth, btnH);
                 btnRemove.Size = new Size(buttonWidth, btnH);
                 btnFrame.Location = new Point(w - rightMargin - buttonWidth, 16);

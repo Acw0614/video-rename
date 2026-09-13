@@ -609,7 +609,7 @@ Process currentFfmpegProcess;
             trackBar.TabStop = true;
             trackBar.MouseDown += (s, e) => {
                 if (e.Button == MouseButtons.Left) {
-                    if (e.Y < Math.Max(6, trackBar.Height / 6) || e.Y > Math.Min(trackBar.Height - 1, trackBar.Height - Math.Max(6, trackBar.Height / 6))) return;
+                    if (e.Y < trackBar.Height / 2 - 5 || e.Y >= trackBar.Height / 2 + 5) return;
                     int pad = 12;
                     int tw = trackBar.Width - pad * 2;
                     if (tw > 0) {
@@ -1268,7 +1268,7 @@ private void UpdateTimeDisplay(double value)
            {
                Dock = DockStyle.Fill,
                ColumnCount = 2,
-               RowCount = 7,
+               RowCount = 6,
               Padding = new Padding(20),
                AutoSize = false
            };
@@ -1280,8 +1280,7 @@ private void UpdateTimeDisplay(double value)
            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 50F));   // Tip row
            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 35F));   // Label 2: 默认封面图片
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44F));   // Cover row
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44F));   // Buttons row
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44F));   // OK button row
+           layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44F));   // Buttons row
 
 
             // Row 0: 命名模板 label
@@ -1313,7 +1312,8 @@ private void UpdateTimeDisplay(double value)
             btnDefault = new Button 
             { 
                 Text = "默认", 
-                Dock = DockStyle.Fill, 
+                Dock = DockStyle.Right,
+                Size = new Size(120, 38),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Theme.Panel,
                 ForeColor = Theme.Text,
@@ -1382,7 +1382,8 @@ private void UpdateTimeDisplay(double value)
             btnClearCover = new Button 
             { 
                 Text = "清空", 
-                Dock = DockStyle.Fill, 
+                Dock = DockStyle.Right,
+                Size = new Size(120, 38),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Theme.Panel,
                 ForeColor = Theme.Text,
@@ -1394,11 +1395,12 @@ private void UpdateTimeDisplay(double value)
             btnClearCover.Click += (s, e) => { txtCover.Text = ""; };
             layout.Controls.Add(btnClearCover, 1, 4);
 
-// Row 5: 右键菜单 button (col 1, vertical alignment with other buttons)
+// Row 5: 右键菜单 (col 0 left) + 确定 (col 1 right) on same row
             btnCancel = new Button
             {
                 Text = "右键菜单",
-                Dock = DockStyle.Fill,
+                Dock = DockStyle.Left,
+                Size = new Size(120, 38),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Theme.Panel,
                 ForeColor = Theme.Text,
@@ -1408,23 +1410,24 @@ private void UpdateTimeDisplay(double value)
             btnCancel.FlatAppearance.BorderColor = Theme.Border;
             btnCancel.FlatAppearance.BorderSize = 1;
             btnCancel.Click += (s, e) => onContextMenu?.Invoke();
-            layout.Controls.Add(btnCancel, 1, 5);
+            layout.Controls.Add(btnCancel, 0, 5);
 
-            // Row 6: 确定 button (col 1, bottom)
+            // Row 5 col 1: 确定 button
             btnOk = new Button
             {
                 Text = "确定",
                 DialogResult = DialogResult.OK,
-                Dock = DockStyle.Fill,
+                Dock = DockStyle.Right,
+                Size = new Size(120, 38),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Theme.Accent,
                 ForeColor = Color.White,
-                Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold),
+                Font = new Font("Microsoft YaHei UI", 9f),
                 Margin = new Padding(0, 3, 0, 3)
             };
             btnOk.FlatAppearance.BorderColor = Theme.Accent;
             btnOk.FlatAppearance.BorderSize = 1;
-            layout.Controls.Add(btnOk, 1, 6);
+            layout.Controls.Add(btnOk, 1, 5);
 
             Controls.Add(layout);
             
