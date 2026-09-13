@@ -745,11 +745,15 @@ var timeInputPanel = new TableLayoutPanel
                  int start = segmentStarts[currentSegment];
                  int end = segmentEnds[currentSegment];
                  int segLen = end - start + 1;
-                 string segVal = text.Substring(start, segLen);
+                string segVal = text.Substring(start, segLen);
                  // True left-to-right filling: append digit to typed digits for this segment
-                 // When user re-selects a segment, segmentTypedCount is reset to 0 and segmentTypedDigits is cleared
-                 if (segmentTypedCount[currentSegment] < segmentLengths[currentSegment]) {
-                     segmentTypedDigits[currentSegment] += e.KeyChar;
+                // When user re-selects a segment, segmentTypedCount is reset to 0 and segmentTypedDigits is cleared
+                if (segmentTypedCount[currentSegment] >= segmentLengths[currentSegment]) {
+                    segmentTypedCount[currentSegment] = 0;
+                    segmentTypedDigits[currentSegment] = "";
+                }
+                if (segmentTypedCount[currentSegment] < segmentLengths[currentSegment]) {
+                    segmentTypedDigits[currentSegment] += e.KeyChar;
                      segmentTypedCount[currentSegment]++;
                      // Build the segment value: typed digits padded with zeros on the right
                      segVal = segmentTypedDigits[currentSegment].PadRight(segmentLengths[currentSegment], '0');
@@ -909,7 +913,7 @@ var timeInputPanel = new TableLayoutPanel
                  FlatStyle = FlatStyle.Flat,
                  BackColor = Theme.Accent,
                 ForeColor = Color.White,
-                Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold),
+                Font = new Font("Microsoft YaHei UI", 9f),
                 Margin = new Padding(0, 4, 0, 4)
             };
             btnOk.FlatAppearance.BorderColor = Theme.Accent;

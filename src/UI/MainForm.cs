@@ -776,16 +776,17 @@ btnConfig = new Button
             SetStatus("已清空视频列表", Theme.Gold);
         }
 
-       private void LayoutCards()
-       {
-           cardsPanel.SuspendLayout();
-           cardsPanel.Controls.Clear();
-            // Stop all entrance animations to prevent timer ticks from fighting with layout
-           foreach (CardControl card in cards)
-               card.StopEntranceAnimation();
-            int cardWidth = cardsPanel.ClientSize.Width;
-            int x = 0;
-            int y = 0;
+      private void LayoutCards()
+      {
+          cardsPanel.SuspendLayout();
+          cardsPanel.Controls.Clear();
+           // Stop all entrance animations to prevent timer ticks from fighting with layout
+          foreach (CardControl card in cards)
+              card.StopEntranceAnimation();
+            const int fixedCardWidth = 800;
+            int cardWidth = Math.Min(fixedCardWidth, cardsPanel.ClientSize.Width);
+            int x = Math.Max(0, (cardsPanel.ClientSize.Width - cardWidth) / 2);
+           int y = 0;
             foreach (CardControl card in cards)
             {
                 card.SetBounds(x, y, cardWidth, 100);
