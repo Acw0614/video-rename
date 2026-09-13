@@ -80,6 +80,9 @@ namespace VideoRename
 
         private static ConcurrentDictionary<string, byte> thumbBusy = new ConcurrentDictionary<string, byte>();
 
+        private static readonly object trackedProcessesLock = new object();
+        private static readonly List<Process> trackedProcesses = new List<Process>();
+
         private List<CardControl> cards = new List<CardControl>();
 
         private List<VideoItem> items = new List<VideoItem>();
@@ -117,6 +120,50 @@ namespace VideoRename
                 {
                     RunAll();
                 };
+            }
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            KillTrackedProcesses();
+            base.OnFormClosing(e);
+        }
+
+        private static void TrackProcess(Process process)
+        {
+            if (process == null)
+                return;
+            lock (trackedProcessesLock)
+            {
+                trackedProcesses.Add(process);
+            }
+        }
+
+        private static void KillTrackedProcesses()
+        {
+            Process[] snapshot;
+            lock (trackedProcessesLock)
+            {
+                snapshot = trackedProcesses.ToArray();
+                trackedProcesses.Clear();
+            }
+
+            foreach (Process p in snapshot)
+            {
+                try
+                {
+                    if (p == null || p.HasExited)
+                        continue;
+                    try { p.Kill(true); } catch { try { p.Kill(); } catch { } }
+                    try { p.WaitForExit(1500); } catch { }
+                }
+                catch
+                {
+                }
+                finally
+                {
+                    try { p.Dispose(); } catch { }
+                }
             }
         }
 
@@ -712,6 +759,7 @@ btnConfig = new Button
                     };
                     using (Process process = Process.Start(startInfo))
                     {
+                        TrackProcess(process);
                         process.WaitForExit(8000);
                     }
                     if (File.Exists(tmp))
@@ -1098,6 +1146,7 @@ btnConfig = new Button
                     ProcessStartInfo psi = new ProcessStartInfo(ffmpeg, args) { UseShellExecute = false, CreateNoWindow = true };
                     using (Process p = Process.Start(psi))
                     {
+                        TrackProcess(p);
                         p.WaitForExit();
                     }
 
@@ -1311,6 +1360,7 @@ public void OpenFramePicker(VideoItem v)
                 ProcessStartInfo startInfo = processStartInfo;
                 using (Process process = Process.Start(startInfo))
                 {
+                    TrackProcess(process);
                     process.StandardError.ReadToEnd();
                     process.WaitForExit();
                     if (process.ExitCode != 0 || !File.Exists(text2))
@@ -1462,6 +1512,7 @@ public void OpenFramePicker(VideoItem v)
             processStartInfo.CreateNoWindow = true;
             ProcessStartInfo startInfo = processStartInfo;
             using Process process = Process.Start(startInfo);
+            TrackProcess(process);
             process.WaitForExit();
         }
 
