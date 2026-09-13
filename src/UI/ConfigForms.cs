@@ -1259,9 +1259,8 @@ private void UpdateTimeDisplay(double value)
             StartPosition = FormStartPosition.CenterParent;
             BackColor = Theme.Panel;
             ForeColor = Theme.Text;
-           Size = new Size(560, 400);
-            MinimumSize = new Size(560, 460);
-            Size = new Size(560, 460);
+           Size = new Size(560, 360);
+            MinimumSize = new Size(560, 360);
 
             // Use TableLayoutPanel for consistent layout
            var layout = new TableLayoutPanel
@@ -1399,7 +1398,8 @@ private void UpdateTimeDisplay(double value)
             btnCancel = new Button
             {
                 Text = "右键菜单",
-                Dock = DockStyle.Left,
+                Dock = DockStyle.None,
+                Anchor = AnchorStyles.Left | AnchorStyles.Top,
                 Size = new Size(120, 38),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Theme.Panel,
@@ -1417,7 +1417,8 @@ private void UpdateTimeDisplay(double value)
             {
                 Text = "确定",
                 DialogResult = DialogResult.OK,
-                Dock = DockStyle.Right,
+                Dock = DockStyle.None,
+                Anchor = AnchorStyles.Right | AnchorStyles.Top,
                 Size = new Size(120, 38),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Theme.Accent,
