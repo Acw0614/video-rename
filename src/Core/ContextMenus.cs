@@ -14,6 +14,7 @@ namespace VideoRename
             "HKCU\\Software\\Classes\\Directory\\Background\\shell\\VideoRename",
             "HKCU\\Software\\Classes\\SystemFileAssociations\\video\\shell\\VideoRename"
         };
+        private const string DirectoryBackgroundKey = "HKCU\\Software\\Classes\\Directory\\Background\\shell\\VideoRename";
 
         public static bool Installed()
         {
@@ -45,30 +46,45 @@ namespace VideoRename
                 {
                     foreach (string key in Keys)
                     {
-                        Run("reg.exe", $"add \"{key}\" /ve /d \"淮·视频重命名\" /f");
+                        try
+                        {
+            Run("reg.exe", $"add \"{key}\" /ve /d \"淮·视频重命名\" /f", timeoutMs: 5000);
+            Run("reg.exe", $"add \"{key}\" /v IsLegacyMenu /t REG_DWORD /d 1 /f", timeoutMs: 5000);
                         if (File.Exists(icon))
                         {
-                            Run("reg.exe", $"add \"{key}\" /v Icon /d \"{icon}\" /f");
+                            Run("reg.exe", $"add \"{key}\" /v Icon /d \"{icon}\" /f", timeoutMs: 5000);
                         }
-                        string arg = key.Contains("Background") ? "%V" : "%1";
-                        Run("reg.exe", $"add \"{key}\\command\" /ve /d \"\\\"{executablePath}\\\" {arg}\" /f");
+                        string cmd = BuildContextMenuCommand(key, executablePath).Replace("\"", "\\\"");
+                        Run("reg.exe", $"add \"{key}\\command\" /ve /d \"{cmd}\" /f", timeoutMs: 5000);
+                        }
+                        catch (Exception) { }
                     }
                 }
                 else
                 {
                     foreach (string key in Keys)
                     {
-                        Run("reg.exe", $"delete \"{key}\" /f", true);
+                    Run("reg.exe", $"delete \"{key}\" /v IsLegacyMenu /f", true, timeoutMs: 5000);
+                    Run("reg.exe", $"delete \"{key}\" /f", true, timeoutMs: 5000);
                     }
                 }
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"操作失败: {ex.Message}", "错误", MessageBoxButtons.OK, MessageBoxIcon.Hand);
+                MessageBox.Show($"右键菜单设置失败: {ex.Message}", "错误", MessageBoxButtons.OK, MessageBoxIcon.Hand);
             }
         }
 
-        private static void Run(string exe, string args, bool ignoreErrors = false)
+        public static string BuildContextMenuCommand(string key, string executablePath)
+        {
+            if (string.IsNullOrEmpty(key))
+                throw new ArgumentException("Key cannot be null or empty.", nameof(key));
+
+            string arg = key == DirectoryBackgroundKey ? "/f \"%V\"" : "\"%1\"";
+            return $"\"{executablePath}\" {arg}";
+        }
+
+        private static void Run(string exe, string args, bool ignoreErrors = false, int timeoutMs = 10000)
         {
             ProcessStartInfo psi = new ProcessStartInfo(exe, args)
             {
@@ -79,7 +95,11 @@ namespace VideoRename
             };
             using (Process process = Process.Start(psi))
             {
-                process.WaitForExit();
+                if (!process.WaitForExit(timeoutMs))
+                {
+                    try { process.Kill(); } catch { }
+                    throw new InvalidOperationException($"{exe} timed out after {timeoutMs} ms");
+                }
                 if (!ignoreErrors && process.ExitCode != 0)
                 {
                     throw new InvalidOperationException($"{exe} exit code {process.ExitCode}");

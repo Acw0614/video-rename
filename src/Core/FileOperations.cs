@@ -41,18 +41,6 @@ namespace VideoRename
                 {
                     lastEx = ex;
                 }
-
-                try
-                {
-                    File.Delete(destination);
-                    File.Move(source, destination);
-                    LastError = null;
-                    return true;
-                }
-                catch (Exception ex)
-                {
-                    lastEx = ex;
-                }
             }
 
             LastError = $"{lastEx?.GetType().Name}: {lastEx?.Message}";

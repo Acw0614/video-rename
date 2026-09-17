@@ -7,13 +7,13 @@ namespace VideoRename
         public static bool Dark = false;
         public static Color Back = Color.FromArgb(245, 245, 245);
         public static Color BG = Color.FromArgb(245, 245, 245);
-        public static Color Panel = Color.White;
+        public static Color Panel = Color.FromArgb(38, 38, 38);
         public static Color Border = Color.FromArgb(220, 220, 220);
         public static Color Text = Color.FromArgb(30, 30, 30);
         public static Color Title = Color.FromArgb(30, 30, 30);
         public static Color Dim = Color.FromArgb(120, 120, 120);
         public static Color Dimmer = Color.FromArgb(160, 160, 160);
-        public static Color Drop = Color.FromArgb(235, 235, 235);
+        public static Color Drop = Color.FromArgb(45, 45, 45);
         public static Color Gold = Color.FromArgb(200, 160, 0);
         public static Color Accent = Color.FromArgb(0, 120, 215);
         public static Color Err = Color.FromArgb(200, 60, 60);

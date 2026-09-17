@@ -39,18 +39,77 @@ namespace VideoRename
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            using Mutex instanceMutex = new Mutex(true, "VideoRename.SingleInstance.8F4A7C2E-6B9C-4E1B-9E3B-4F5A1B7C9D10", out bool createdNew);
+            AppDomain.CurrentDomain.UnhandledException += (s, e) =>
+            {
+                var ex = e.ExceptionObject as Exception;
+                if (ex != null)
+                {
+                    try
+                    {
+                        MessageBox.Show(
+                            $"应用未处理的异常:\n\n{ex.Message}\n\n{ex.StackTrace}",
+                            "VideoRename 错误",
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Error);
+                    }
+                    catch { }
+                }
+            };
+            using Mutex instanceMutex = new Mutex(false, "VideoRename.SingleInstance.8F4A7C2E-6B9C-4E1B-9E3B-4F5A1B7C9D10", out bool createdNew);
             if (!createdNew)
             {
-                foreach (Process existing in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(Environment.ProcessPath)))
-                {
-                    try { if (existing.Id != Environment.ProcessId && existing.MainWindowHandle != IntPtr.Zero) existing.CloseMainWindow(); } catch { }
-                }
+                BringExistingInstanceToFront();
+                return 0;
             }
-            Application.Run(new MainForm(load));
-            instanceMutex.ReleaseMutex();
+            try
+            {
+                Application.Run(new MainForm(load));
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    $"应用启动失败:\n\n{ex.Message}\n\n{ex.StackTrace}",
+                    "VideoRename 错误",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+                return 1;
+            }
+            try { instanceMutex.ReleaseMutex(); } catch { }
             return 0;
         }
+
+        private static void BringExistingInstanceToFront()
+        {
+            string processName = Path.GetFileNameWithoutExtension(Environment.ProcessPath);
+            if (string.IsNullOrWhiteSpace(processName))
+                return;
+
+            foreach (Process existing in Process.GetProcessesByName(processName))
+            {
+                try
+                {
+                    if (existing.Id == Environment.ProcessId || existing.MainWindowHandle == IntPtr.Zero)
+                        continue;
+
+                    ShowWindowAsync(existing.MainWindowHandle, 9);
+                    SetForegroundWindow(existing.MainWindowHandle);
+                    return;
+                }
+                catch
+                {
+                }
+                finally
+                {
+                    existing.Dispose();
+                }
+            }
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetForegroundWindow(IntPtr hWnd);
     }
 
     static class SilentRunner

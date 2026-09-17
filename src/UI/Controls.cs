@@ -84,6 +84,64 @@ namespace VideoRename
         }
     }
 
+    // ------------------ GhostButton -----------------
+    internal class GhostButton : Control
+    {
+        private bool hovered;
+        private bool borderless;
+
+        public GhostButton(bool borderless)
+        {
+            this.borderless = borderless;
+            base.Size = new Size(80, 28);
+            Cursor = Cursors.Hand;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.Selectable | ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent;
+            TabStop = false;
+        }
+
+       protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            hovered = true;
+            Invalidate();
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            hovered = false;
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            if (borderless) BackColor = Color.Transparent;
+
+            TextFormatFlags flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine;
+            if (Enabled)
+            {
+                TextRenderer.DrawText(g, Text, Font, ClientRectangle, ForeColor, flags);
+            }
+            else
+            {
+                TextRenderer.DrawText(g, Text, Font, ClientRectangle, Color.Gray, flags);
+            }
+
+            if (borderless) return;
+
+            Rectangle rect = new Rectangle(1, 1, base.Width - 3, base.Height - 3);
+            Color back = hovered ? Theme.Drop : Theme.Panel;
+            using (SolidBrush brush = new SolidBrush(back))
+                g.FillRectangle(brush, rect);
+            using (Pen pen = new Pen(Theme.Border, 1f))
+                g.DrawRectangle(pen, rect);
+        }
+    }
+
     // ------------------ CardControl -----------------
     internal class CardControl : Panel
     {
@@ -91,8 +149,8 @@ namespace VideoRename
         private Label lblName;
         private Label lblMeta;
         private Label lblStatus;
-        private Button btnFrame;
-        private Button btnRemove;
+        private GhostButton btnFrame;
+        private GhostButton btnRemove;
         private bool hover;
         private Image thumbImg;
         private Timer animTimer;
@@ -141,7 +199,7 @@ public CardControl(VideoItem item, MainForm owner)
             {
                 Location = new Point(16, 16),
                 Size = new Size(120, 68),
-                BackColor = Color.FromArgb(255, 246, 243, 236)
+                BackColor = Color.FromArgb(32, 32, 32)
             };
             thumb.Paint += Thumb_Paint;
             thumb.Click += delegate { cardControl.Play(owner); };
@@ -178,28 +236,22 @@ public CardControl(VideoItem item, MainForm owner)
             lblName.DoubleClick += (s, e) => StartEditName();
             base.Controls.Add(lblMeta);
             base.Controls.Add(lblStatus);
-            btnFrame = new Button
+            btnFrame = new GhostButton(true)
             {
                 Text = "选帧封面",
-                FlatStyle = FlatStyle.Flat,
                 ForeColor = Theme.Gold,
-                Font = new Font("Microsoft YaHei UI", 9f),
-                Cursor = Cursors.Hand
+                Font = new Font("Microsoft YaHei UI", 9f)
             };
-            btnFrame.FlatAppearance.BorderSize = 0;
             btnFrame.Click += delegate
             {
                 if (!cardControl.Item.isImage) { owner.OpenFramePicker(cardControl.Item); }
             };
-			btnRemove = new Button
+			btnRemove = new GhostButton(true)
 			{
 				Text = "移除",
-				FlatStyle = FlatStyle.Flat,
 				ForeColor = Theme.Dim,
-				Font = new Font("Microsoft YaHei UI", 9f),
-				Cursor = Cursors.Hand
+				Font = new Font("Microsoft YaHei UI", 9f)
 			};
-			btnRemove.FlatAppearance.BorderSize = 0;
 			btnRemove.Click += delegate { owner.RemoveCard(cardControl); };
 			base.Controls.Add(btnRemove);
 			
@@ -454,8 +506,3 @@ private void LayoutButtons()
         }
     }
 }
-
-
-
-
-

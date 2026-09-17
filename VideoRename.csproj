@@ -15,9 +15,24 @@
     <Compile Include="src\Core\FileOperations.cs" />
     <Compile Include="src\Core\Theme.cs" />
     <Compile Include="src\Core\Media.cs" />
+    <Compile Include="src\Core\MediaProcessRunner.cs" />
     <Compile Include="src\Core\ContextMenus.cs" />
+    <Compile Include="src\Core\ProcessTracker.cs" />
+    <Compile Include="src\Core\TemplateTokens.cs" />
     <Compile Include="src\UI\Controls.cs" />
-    <Compile Include="src\UI\ConfigForms.cs" />
+    <Compile Include="src\UI\ConfigForm.cs" />
+    <Compile Include="src\UI\FieldMenu.cs" />
+    <Compile Include="src\UI\FileOrFolderPicker.cs" />
+    <Compile Include="src\UI\FramePickForm.cs" />
+    <Compile Include="src\UI\HelpForm.cs" />
+    <Compile Include="src\UI\SelectCoverForm.cs" />
+    <Compile Include="src\UI\SmoothScrollPanel.cs" />
+    <Compile Include="src\UI\SponsorForm.cs" />
+    <Compile Include="src\UI\TemplateEditor.cs" />
+    <Compile Include="src\UI\TimeInputControl.cs" />
+    <Compile Include="src\UI\ToggleButton.cs" />
+    <Compile Include="src\UI\WindowWrapper.cs" />
     <Compile Include="src\UI\MainForm.cs" />
+    <Compile Include="src\Properties\AssemblyInfo.cs" />
   </ItemGroup>
 </Project>

@@ -1,27 +1,50 @@
-bin/
-obj/
-release/
-publish/
-*.zip
+# Build results
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+[Ww][Ii][Nn]32/
+[Bb]in/
+[Oo]bj/
+*.pdb
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Test results
+[Tt]est[Rr]esult*/
+*.trx
+
+# Backup files
 *.bak
-*.new
-*.current
-*.corrupted
-*.fix
-*.tmp
-*.log
+*.bak2
+source-backup-*/
+backups/
+
+# User-specific files
+*.rsuser
+*.suo
 *.user
+*.userosscache
+*.sln.docstates
 .vs/
-test_*.mp4
-img1/
-img2/
-work/
-ffmpeg/
-FullFlowTest/
-SimpleTest/
-TestFix/
-TestFix.csproj
-src.backup_*/
-backup_extract/
-codex_tmp_restore_*/
-video-rename-dev/
+
+# Mono Auto Generated Files
+mono_crash.*
+
+# Windows image file caches
+Thumbs.db
+
+# Folder config file
+Desktop.ini
+
+# Logs
+*.log
+debug_preview.log
+
+# Config
+config.json
+
+# Release packages and local artifacts
+artifacts/

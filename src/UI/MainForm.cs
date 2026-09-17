@@ -40,7 +40,7 @@ namespace VideoRename
 
         private FadeOverlay overlayBottom;
 
-        private TextBox tplBox;
+        private TemplateEditor tplBox;
 
         private Panel tplBorder;
 
@@ -52,7 +52,7 @@ namespace VideoRename
 
         private Button btnContext;
 
-        private Button btnReset;
+        private GhostButton btnReset;
 
         private Button btnConfig;
 
@@ -79,9 +79,6 @@ namespace VideoRename
         private ToolTip tt;
 
         private static ConcurrentDictionary<string, byte> thumbBusy = new ConcurrentDictionary<string, byte>();
-
-        private static readonly object trackedProcessesLock = new object();
-        private static readonly List<Process> trackedProcesses = new List<Process>();
 
         private List<CardControl> cards = new List<CardControl>();
 
@@ -125,46 +122,8 @@ namespace VideoRename
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            KillTrackedProcesses();
+            ProcessTracker.KillAllTracked();
             base.OnFormClosing(e);
-        }
-
-        private static void TrackProcess(Process process)
-        {
-            if (process == null)
-                return;
-            lock (trackedProcessesLock)
-            {
-                trackedProcesses.Add(process);
-            }
-        }
-
-        private static void KillTrackedProcesses()
-        {
-            Process[] snapshot;
-            lock (trackedProcessesLock)
-            {
-                snapshot = trackedProcesses.ToArray();
-                trackedProcesses.Clear();
-            }
-
-            foreach (Process p in snapshot)
-            {
-                try
-                {
-                    if (p == null || p.HasExited)
-                        continue;
-                    try { p.Kill(true); } catch { try { p.Kill(); } catch { } }
-                    try { p.WaitForExit(1500); } catch { }
-                }
-                catch
-                {
-                }
-                finally
-                {
-                    try { p.Dispose(); } catch { }
-                }
-            }
         }
 
         private static Size AdaptSize(int w, int h)
@@ -183,6 +142,20 @@ namespace VideoRename
         }
 
         private void BuildUi()
+        {
+            BuildTitleBar();
+            BuildDropZone();
+            BuildToolbar();
+            BuildBottomBar();
+            SetupTooltips();
+            base.Resize += delegate
+            {
+                Relayout();
+                LayoutCards();
+            };
+        }
+
+        private void BuildTitleBar()
         {
             header = new Panel
             {
@@ -236,6 +209,10 @@ namespace VideoRename
             };
             header.Controls.Add(darkBtn);
             base.Controls.Add(header);
+        }
+
+        private void BuildDropZone()
+        {
             dropZone = new Panel
             {
                 AllowDrop = true,
@@ -270,9 +247,9 @@ namespace VideoRename
                 OpenFolderImportDialog();
             };
             base.Controls.Add(btnImportFolder);
-           cardsPanel = new SmoothScrollPanel
+            cardsPanel = new SmoothScrollPanel
            {
-               AutoScroll = true,
+                AutoScroll = true,
                 BackColor = Theme.BG
            };
             cardsPanel.HorizontalScroll.Enabled = false;
@@ -280,7 +257,7 @@ namespace VideoRename
             cardsPanel.Scroll += Cards_Scroll;
             cardsPanel.AllowDrop = true;
             cardsPanel.DragEnter += DropZone_DragEnter;
-           cardsPanel.DragDrop += DropZone_DragDrop;
+            cardsPanel.DragDrop += DropZone_DragDrop;
             cardsPanel.Paint += delegate(object s, PaintEventArgs e)
             {
                 using (Pen pen = new Pen(Theme.Dark ? Color.FromArgb(255, 120, 120, 120) : Color.FromArgb(255, 180, 180, 180), 1.4f))
@@ -289,7 +266,7 @@ namespace VideoRename
                     e.Graphics.DrawRectangle(pen, 0, 0, cardsPanel.Width - 1, cardsPanel.Height - 1);
                 }
             };
-           base.Controls.Add(cardsPanel);
+            base.Controls.Add(cardsPanel);
             overlayTop = new FadeOverlay(top: true)
             {
                 Location = new Point(24, 198),
@@ -302,110 +279,120 @@ namespace VideoRename
             };
             base.Controls.Add(overlayTop);
             base.Controls.Add(overlayBottom);
-btnConfig = new Button
-            {
-                Text = "模板",
-                FlatStyle = FlatStyle.Flat,
-                BackColor = Theme.Panel,
-                ForeColor = Theme.Text,
-                Font = new Font("Microsoft YaHei UI", 9f),
-                Cursor = Cursors.Hand
-            };
-            btnConfig.FlatAppearance.BorderSize = 0;
-            btnConfig.FlatAppearance.BorderColor = Theme.Border;
-           btnConfig.Click += delegate
-           {
-               ShowConfig();
-           };
-            base.Controls.Add(btnConfig);
-            btnContext = new Button
-            {
-                Text = "清空",
-                FlatStyle = FlatStyle.Flat,
-                BackColor = Theme.Panel,
-                ForeColor = Theme.Text,
-                Font = new Font("Microsoft YaHei UI", 9f),
-            };
-            btnContext.FlatAppearance.BorderSize = 0;
-            btnContext.FlatAppearance.BorderColor = Theme.Border;
-            btnContext.Click += delegate
-            {
-                ClearCardList();
-            };
-            base.Controls.Add(btnContext);
-            tplBorder = new Panel
-            {
-                BackColor = Theme.Panel
-            };
-            tplBorder.Paint += delegate(object s, PaintEventArgs e)
-            {
-                using Pen pen = new Pen(Theme.Border, 1f);
-                Rectangle clientRectangle = tplBorder.ClientRectangle;
-                e.Graphics.DrawRectangle(pen, clientRectangle.X, clientRectangle.Y, clientRectangle.Width - 1, clientRectangle.Height - 1);
-            };
-            base.Controls.Add(tplBorder);
-            tplBox = new TextBox
-            {
-                Text = config.NameTemplate,
-                BackColor = Theme.Panel,
-                ForeColor = Theme.Text,
-                BorderStyle = BorderStyle.None,
-                Font = new Font("Consolas", 10f)
-            };
-            tplBorder.Controls.Add(tplBox);
-            btnRun = new Button
-            {
-                Text = "开始处理",
-                FlatStyle = FlatStyle.Flat,
-                BackColor = Theme.Panel,
-                ForeColor = Theme.Text,
-                Font = new Font("Microsoft YaHei UI", 9f),
-                Cursor = Cursors.Hand
-            };
-            btnRun.FlatAppearance.BorderSize = 1;
-            btnRun.FlatAppearance.BorderColor = Theme.Border;
-            btnRun.Click += delegate
-            {
-                RunAll();
-            };
-            base.Controls.Add(btnRun);
+        }
 
-          btnRestoreCover = new Button
-          {
-                Text = "删除封面",
+        private void BuildToolbar()
+        {
+            btnConfig = new Button
+           {
+               Text = "模板",
                FlatStyle = FlatStyle.Flat,
                BackColor = Theme.Panel,
-                ForeColor = Theme.Text,
+               ForeColor = Theme.Text,
                Font = new Font("Microsoft YaHei UI", 9f),
                Cursor = Cursors.Hand
            };
-           btnRestoreCover.FlatAppearance.BorderSize = 0;
-            btnRestoreCover.FlatAppearance.BorderColor = Theme.Border;
-            btnRestoreCover.Click += delegate
-            {
-                RestoreAllCovers();
-            };
-            base.Controls.Add(btnRestoreCover);
-
-            btnReset = new Button
-            {
-                Text = "默认",
-                FlatStyle = FlatStyle.Flat,
-                BackColor = Theme.Panel,
-                ForeColor = Theme.Text,
-                Font = new Font("Microsoft YaHei UI", 9f),
-                Cursor = Cursors.Hand
-            };
-           btnReset.FlatAppearance.BorderSize = 0;
-           btnReset.FlatAppearance.BorderColor = Theme.Border;
-           btnReset.FlatAppearance.MouseOverBackColor = Theme.Panel;
-           btnReset.FlatAppearance.MouseDownBackColor = Theme.Panel;
-           btnReset.Click += delegate
+           btnConfig.FlatAppearance.BorderSize = 1;
+           btnConfig.FlatAppearance.BorderColor = Theme.Border;
+           btnConfig.Click += delegate
+          {
+              ShowConfig();
+          };
+           base.Controls.Add(btnConfig);
+           btnContext = new Button
            {
-               tplBox.Text = "[{size}-{resolution}-{duration}]";
+               Text = "清空",
+               FlatStyle = FlatStyle.Flat,
+               BackColor = Theme.Panel,
+               ForeColor = Theme.Text,
+               Font = new Font("Microsoft YaHei UI", 9f),
            };
+           btnContext.FlatAppearance.BorderSize = 1;
+           btnContext.FlatAppearance.BorderColor = Theme.Border;
+           btnContext.Click += delegate
+           {
+               ClearCardList();
+           };
+           base.Controls.Add(btnContext);
+           tplBorder = new Panel
+           {
+               BackColor = Theme.Panel
+           };
+           tplBorder.Paint += delegate(object s, PaintEventArgs e)
+           {
+               using Pen pen = new Pen(Theme.Border, 1f);
+               Rectangle clientRectangle = tplBorder.ClientRectangle;
+               e.Graphics.DrawRectangle(pen, clientRectangle.X, clientRectangle.Y, clientRectangle.Width - 1, clientRectangle.Height - 1);
+           };
+           base.Controls.Add(tplBorder);
+           tplBox = new TemplateEditor
+           {
+               BackColor = Theme.Panel
+           };
+           tplBox.Display = TemplateTokens.ToDisplay(config.NameTemplate);
+           tplBox.Changed += (s, e) => SaveConfig();
+           tplBorder.Controls.Add(tplBox);
+           btnRun = new Button
+           {
+               Text = "开始处理",
+               FlatStyle = FlatStyle.Flat,
+               BackColor = Theme.Panel,
+               ForeColor = Theme.Text,
+               Font = new Font("Microsoft YaHei UI", 9f),
+               Cursor = Cursors.Hand
+           };
+           btnRun.FlatAppearance.BorderSize = 1;
+           btnRun.FlatAppearance.BorderColor = Theme.Border;
+           btnRun.Click += delegate
+           {
+               RunAll();
+           };
+           base.Controls.Add(btnRun);
+
+           btnRestoreCover = new Button
+           {
+               Text = "删除封面",
+               FlatStyle = FlatStyle.Flat,
+               BackColor = Theme.Panel,
+               ForeColor = Theme.Text,
+               Font = new Font("Microsoft YaHei UI", 9f),
+               Cursor = Cursors.Hand
+           };
+           btnRestoreCover.FlatAppearance.BorderSize = 1;
+           btnRestoreCover.FlatAppearance.BorderColor = Theme.Border;
+           btnRestoreCover.Click += delegate
+           {
+               if (MessageBox.Show("确定要删除所有视频的封面吗？", "淮 · Video Rename", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+               {
+                   RestoreAllCovers();
+               }
+           };
+           base.Controls.Add(btnRestoreCover);
+
+            btnReset = new GhostButton(true)
+            {
+                Text = "字段",
+                ForeColor = Theme.Text,
+                Font = new Font("Microsoft YaHei UI", 9f)
+            };
+            btnReset.Click += (s, e) =>
+            {
+                try
+                {
+                    var menu = new FieldMenu();
+                    menu.ShowBelow(btnReset, TemplateTokens.GetFieldLabels(), "扩展名");
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show($"字段菜单打开失败:\n{ex.Message}\n\n{ex.StackTrace}", "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            };
             tplBorder.Controls.Add(btnReset);
             InitContextButton();
+        }
+
+        private void BuildBottomBar()
+        {
             bar = new Panel
             {
                 Dock = DockStyle.Bottom,
@@ -477,6 +464,10 @@ btnConfig = new Button
             bar.Controls.Add(statusLabel);
             bar.Controls.Add(versionStatus);
             base.Controls.Add(bar);
+        }
+
+        private void SetupTooltips()
+        {
             tt = new ToolTip();
             tt.SetToolTip(btnRun, "开始处理：重命名所有视频并写入封面");
             tt.SetToolTip(btnImportFolder, "导入文件夹中的全部视频");
@@ -484,19 +475,14 @@ btnConfig = new Button
             tt.SetToolTip(darkBtn, "切换夜间模式");
             tt.SetToolTip(btnContext, "清空视频列表");
             tt.SetToolTip(btnConfig, "打开模板设置：自定义封面与重命名模板（拖视频到程序图标上即按此配置处理）");
-            tt.SetToolTip(tplBox, "自定义命名模板（仅作用于窗口内视频列表，点右侧开关生效）：\n{name} 原名 {ext} 扩展名 {size} 大小 {resolution} 分辨率 {duration} 时长\n含 {name} 时整体重命名，否则作为后缀加在原名后");
-            tt.SetToolTip(btnReset, "恢复默认模板");
+            tt.SetToolTip(tplBox, "拖字段插入；←→选择；Backspace删除整段字段");
+            tt.SetToolTip(btnReset, "拖拽字段到命名框插入");
             tt.SetToolTip(helpBtn, "打开使用教程");
             tt.SetToolTip(sponsorBtn, "支持开发者");
             tt.SetToolTip(dropZone, "拖入视频、文件夹或封面图片，或点击此处选择视频文件，或点击右侧按钮导入文件夹");
             tt.SetToolTip(btnMin, "最小化");
             tt.SetToolTip(btnMax, "最大化 / 还原");
             tt.SetToolTip(btnClose, "关闭");
-            base.Resize += delegate
-            {
-                Relayout();
-                LayoutCards();
-            };
         }
 
         private void Relayout()
@@ -525,7 +511,7 @@ btnConfig = new Button
            const int btnContextWidth = 60;
            const int btnRestoreWidth = 96;
            const int btnRunWidth = 128;
-           const int tplMinWidth = 120;
+           const int tplMinWidth = 300;
            const int resetWidth = 60;
 
             int tplBorderLeft = 24;
@@ -534,8 +520,8 @@ btnConfig = new Button
             int btnRestoreLeft = btnContextLeft + btnContextWidth + btnGap;
             int tplBorderWidth = btnConfigLeft - tplBorderLeft - btnGap;
 
-           tplBorder.SetBounds(tplBorderLeft, btnRowY, tplBorderWidth, 36);
-           tplBox.SetBounds(4, 5, Math.Max(20, tplBorderWidth - resetWidth - 8), 20);
+           tplBorder.SetBounds(tplBorderLeft, btnRowY, tplBorderWidth, 40);
+           tplBox.SetBounds(4, 6, Math.Max(20, tplBorderWidth - resetWidth - 8), 28);
            btnReset.SetBounds(tplBorderWidth - resetWidth - 4, 2, resetWidth, 32);
 
            btnConfig.SetBounds(btnConfigLeft, btnRowY, btnConfigWidth, 36);
@@ -665,28 +651,12 @@ btnConfig = new Button
             }
             LayoutCards();
             UpdateRunButton();
-            PlayEntrance();
             foreach (CardControl card in cards)
             {
                 if (!card.ThumbStarted)
                 {
                     card.ThumbStarted = true;
                     StartThumb(card.Item, card);
-                }
-            }
-        }
-
-        private void PlayEntrance()
-        {
-            // Skip entrance animation when many cards: staggered delays create blank-row gaps during scroll
-            if (cards.Count > 20) return;
-            int num = 0;
-            foreach (CardControl card in cards)
-            {
-                if (!card.AnimPlayed)
-                {
-                    card.PlayEntrance(card.Top + 14, card.Top, num * 60);
-                    num++;
                 }
             }
         }
@@ -752,16 +722,15 @@ btnConfig = new Button
                 {
                     string text3 = FindTool("ffprobe.exe");
                     int num = ((text3 != null) ? Media.FindCoverStreamIndex(text3, item.path) : (-1));
-                    ProcessStartInfo startInfo = new ProcessStartInfo(arguments: (num < 0) ? $"-y -ss 0.8 -i \"{item.path}\" -frames:v 1 -vf \"scale=240:-2\" -q:v 5 \"{tmp}\"" : $"-y -i \"{item.path}\" -map 0:{num} -frames:v 1 -vf \"scale=240:-2\" -q:v 5 \"{tmp}\"", fileName: ffmpeg)
-                    {
-                        UseShellExecute = false,
-                        CreateNoWindow = true
-                    };
-                    using (Process process = Process.Start(startInfo))
-                    {
-                        TrackProcess(process);
-                        process.WaitForExit(8000);
-                    }
+                    string arguments = (num < 0)
+                        ? $"-y -ss 0.8 -i \"{item.path}\" -frames:v 1 -vf \"scale=240:-2\" -q:v 5 \"{tmp}\""
+                        : $"-y -i \"{item.path}\" -map 0:{num} -frames:v 1 -vf \"scale=240:-2\" -q:v 5 \"{tmp}\"";
+                    MediaProcessRunner.Run(
+                        ffmpeg,
+                        arguments,
+                        TimeSpan.FromSeconds(8),
+                        captureStandardOutput: false,
+                        captureStandardError: false);
                     if (File.Exists(tmp))
                     {
                         Image img = Image.FromFile(tmp);
@@ -803,6 +772,7 @@ btnConfig = new Button
 
         public void RemoveCard(CardControl card)
         {
+            ProcessTracker.KillAllTracked();
             items.Remove(card.Item);
             cards.Remove(card);
             cardsPanel.Controls.Remove(card);
@@ -812,10 +782,9 @@ btnConfig = new Button
 
         private void ClearCardList()
         {
+            ProcessTracker.KillAllTracked();
             cardsPanel.SuspendLayout();
             cardsPanel.Controls.Clear();
-            foreach (CardControl card in cards)
-                card.StopEntranceAnimation();
             cards.Clear();
             items.Clear();
             cardsPanel.ResumeLayout(true);
@@ -828,9 +797,6 @@ btnConfig = new Button
       {
           cardsPanel.SuspendLayout();
           cardsPanel.Controls.Clear();
-           // Stop all entrance animations to prevent timer ticks from fighting with layout
-          foreach (CardControl card in cards)
-              card.StopEntranceAnimation();
             const int fixedCardWidth = 800;
             int cardWidth = Math.Min(fixedCardWidth, cardsPanel.ClientSize.Width);
             int x = Math.Max(0, (cardsPanel.ClientSize.Width - cardWidth) / 2);
@@ -893,10 +859,9 @@ btnConfig = new Button
             btnRestoreCover.ForeColor = Theme.Text;
             btnRestoreCover.FlatAppearance.BorderColor = Theme.Border;
            btnReset.ForeColor = Theme.Text;
-            btnReset.BackColor = Theme.Panel;
-            btnReset.FlatAppearance.BorderColor = Theme.Border;
+            btnReset.Invalidate();
             tplBox.BackColor = Theme.Panel;
-            tplBox.ForeColor = Theme.Text;
+            tplBox.ApplyTheme();
             dropZone.Invalidate();
             tplBorder.Invalidate();
             statusLabel.ForeColor = Theme.Dim;
@@ -939,15 +904,15 @@ btnConfig = new Button
             e.Graphics.DrawString("拖入文件或文件夹，或点击此处选择文件", new Font("Microsoft YaHei UI", 9.5f), brush, new RectangleF(10f, 5f, dropZone.Width - 20, dropZone.Height - 10), stringFormat);
         }
 
-        private void DropZone_DragEnter(object sender, DragEventArgs e)
-        {
-            if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            private void DropZone_DragEnter(object sender, DragEventArgs e)
             {
-                e.Effect = DragDropEffects.Copy;
-                dropZone.BackColor = Color.FromArgb(255, 252, 249, 243);
-                dropZone.Invalidate();
+                if (e.Data.GetDataPresent(DataFormats.FileDrop))
+                {
+                    e.Effect = DragDropEffects.Copy;
+                    dropZone.BackColor = Theme.Drop;
+                    dropZone.Invalidate();
+                }
             }
-        }
 
         private void DropZone_DragDrop(object sender, DragEventArgs e)
         {
@@ -1143,11 +1108,15 @@ btnConfig = new Button
 
                     string tmp = v.path + ".tmp_restore.mp4";
                     string args = string.Format("-y -i \"{0}\" -map 0 -c copy -disposition:{1} attached_pic \"{2}\"", v.path, coverIdx, tmp);
-                    ProcessStartInfo psi = new ProcessStartInfo(ffmpeg, args) { UseShellExecute = false, CreateNoWindow = true };
-                    using (Process p = Process.Start(psi))
+                    MediaProcessResult result = MediaProcessRunner.Run(
+                        ffmpeg,
+                        args,
+                        TimeSpan.FromMinutes(30));
+                    if (result.TimedOut || result.Canceled || result.ExitCode != 0)
                     {
-                        TrackProcess(p);
-                        p.WaitForExit();
+                        try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                        UpdateStatus(v, result.TimedOut ? "恢复超时" : "恢复失败", Theme.Err);
+                        return;
                     }
 
                     if (File.Exists(tmp))
@@ -1213,11 +1182,11 @@ btnConfig = new Button
 
         private void SaveConfig()
         {
-            config.NameTemplate = tplBox.Text.Trim();
+            config.NameTemplate = tplBox.Template;
             config.Save();
         }
 
-public void OpenFramePicker(VideoItem v)
+        public void OpenFramePicker(VideoItem v)
         {
             if (FindTool("ffmpeg.exe") == null)
             {
@@ -1352,29 +1321,22 @@ public void OpenFramePicker(VideoItem v)
             string arguments = $"-y -ss {arg} -i \"{video}\" -frames:v 1 -q:v 2 \"{text2}\"";
             try
             {
-                ProcessStartInfo processStartInfo = new ProcessStartInfo(text, arguments);
-                processStartInfo.UseShellExecute = false;
-                processStartInfo.CreateNoWindow = true;
-                processStartInfo.RedirectStandardOutput = true;
-                processStartInfo.RedirectStandardError = true;
-                ProcessStartInfo startInfo = processStartInfo;
-                using (Process process = Process.Start(startInfo))
+                MediaProcessResult result = MediaProcessRunner.Run(
+                    text,
+                    arguments,
+                    TimeSpan.FromMinutes(2),
+                    captureStandardError: true);
+                if (result.TimedOut || result.Canceled || result.ExitCode != 0 || !File.Exists(text2))
                 {
-                    TrackProcess(process);
-                    process.StandardError.ReadToEnd();
-                    process.WaitForExit();
-                    if (process.ExitCode != 0 || !File.Exists(text2))
+                    err = result.TimedOut ? "提取超时" : "提取失败";
+                    try
                     {
-                        err = "提取失败";
-                        try
-                        {
-                            File.Delete(text2);
-                        }
-                        catch
-                        {
-                        }
-                        return null;
+                        File.Delete(text2);
                     }
+                    catch
+                    {
+                    }
+                    return null;
                 }
                 return text2;
             }
@@ -1409,7 +1371,7 @@ public void OpenFramePicker(VideoItem v)
             RenameResult renameResult = new RenameResult();
             try
             {
-                string template = tplBox.Text.Trim();
+                string template = tplBox.Template;
                 string text = Media.BuildNewName(file, template, out var skipMsg);
                 if (text == null)
                 {
@@ -1462,59 +1424,11 @@ public void OpenFramePicker(VideoItem v)
 
         private void ToggleContextMenu()
         {
-            bool flag = ContextMenuInstalled();
-            SetupContextMenu(!flag);
+            ContextMenus.Toggle();
             InitContextButton();
         }
 
-        private void SetupContextMenu(bool install)
-        {
-            string executablePath = Application.ExecutablePath;
-            string text = Path.Combine(Path.GetDirectoryName(executablePath), "icon.ico");
-            string[] array = new string[3] { "HKCU\\Software\\Classes\\Directory\\shell\\VideoRename", "HKCU\\Software\\Classes\\Directory\\Background\\shell\\VideoRename", "HKCU\\Software\\Classes\\SystemFileAssociations\\video\\shell\\VideoRename" };
-            try
-            {
-                if (install)
-                {
-                    string[] array2 = array;
-                    foreach (string text2 in array2)
-                    {
-                        Run("reg.exe", $"add \"{text2}\" /ve /d \"淮·视频重命名\" /f");
-                        if (File.Exists(text))
-                        {
-                            Run("reg.exe", $"add \"{text2}\" /v Icon /d \"{text}\" /f");
-                        }
-                        string arg = (text2.Contains("Background") ? "%V" : "%1");
-                        Run("reg.exe", $"add \"{text2}\\command\" /ve /d \"\\\"{executablePath}\\\" {arg}\" /f");
-                    }
-                    MessageBox.Show("右键菜单安装完成：文件夹 / 文件夹空白处 / 视频文件", "淮 · Video Rename", MessageBoxButtons.OK, MessageBoxIcon.Asterisk);
-                }
-                else
-                {
-                    string[] array3 = array;
-                    foreach (string arg2 in array3)
-                    {
-                        Run("reg.exe", $"delete \"{arg2}\" /f", ignoreErrors: true);
-                    }
-                    MessageBox.Show("右键菜单已卸载", "淮 · Video Rename", MessageBoxButtons.OK, MessageBoxIcon.Asterisk);
-                }
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"操作失败: {ex.Message}", "错误", MessageBoxButtons.OK, MessageBoxIcon.Hand);
-            }
-        }
-
-        private void Run(string exe, string args, bool ignoreErrors = false)
-        {
-            ProcessStartInfo processStartInfo = new ProcessStartInfo(exe, args);
-            processStartInfo.UseShellExecute = false;
-            processStartInfo.CreateNoWindow = true;
-            ProcessStartInfo startInfo = processStartInfo;
-            using Process process = Process.Start(startInfo);
-            TrackProcess(process);
-            process.WaitForExit();
-        }
+        private void SetupContextMenu(bool install) => ContextMenus.Setup(install);
 
         private void ShowSponsor()
         {
@@ -1533,10 +1447,10 @@ public void OpenFramePicker(VideoItem v)
             using ConfigForm configForm = new ConfigForm(config.NameTemplate, config.CoverImage, ToggleContextMenu);
             if (configForm.ShowDialog(this) == DialogResult.OK)
             {
-config.NameTemplate = configForm.NameTemplate;
-            config.CoverImage = configForm.CoverImage;
+                config.NameTemplate = configForm.NameTemplate;
+                config.CoverImage = configForm.CoverImage;
                 config.Save();
-                tplBox.Text = config.NameTemplate;
+                tplBox.Display = TemplateTokens.ToDisplay(config.NameTemplate);
                 SetStatus("配置已保存：拖视频到程序图标即可按此处理", Theme.Ok);
             }
         }
@@ -1557,3 +1471,4 @@ config.NameTemplate = configForm.NameTemplate;
         }
     }
 }
+

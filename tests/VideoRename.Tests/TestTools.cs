@@ -5,6 +5,8 @@ using System.Text;
 using System.Text.Json;
 using VideoRename;
 
+[assembly: Xunit.CollectionBehavior(DisableTestParallelization = true)]
+
 namespace VideoRename.Tests
 {
     public class TestTools : IDisposable

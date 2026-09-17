@@ -1,0 +1,172 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace VideoRename
+{
+    internal sealed class MediaProcessResult
+    {
+        public int ExitCode { get; }
+        public bool TimedOut { get; }
+        public bool Canceled { get; }
+        public byte[] StandardOutputBytes { get; }
+        public string StandardError { get; }
+
+        public string StandardOutput => Encoding.UTF8.GetString(StandardOutputBytes);
+
+        public MediaProcessResult(
+            int exitCode,
+            bool timedOut,
+            bool canceled,
+            byte[] standardOutputBytes,
+            string standardError)
+        {
+            ExitCode = exitCode;
+            TimedOut = timedOut;
+            Canceled = canceled;
+            StandardOutputBytes = standardOutputBytes ?? Array.Empty<byte>();
+            StandardError = standardError ?? string.Empty;
+        }
+
+        public static MediaProcessResult CanceledBeforeStart()
+        {
+            return new MediaProcessResult(-1, false, true, Array.Empty<byte>(), string.Empty);
+        }
+    }
+
+    internal static class MediaProcessRunner
+    {
+        public static MediaProcessResult Run(
+            string fileName,
+            string arguments,
+            TimeSpan timeout,
+            bool captureStandardOutput = true,
+            bool captureStandardError = false,
+            CancellationToken cancellationToken = default,
+            Action<Process> processStarted = null)
+        {
+            return RunAsync(
+                fileName,
+                arguments,
+                timeout,
+                captureStandardOutput,
+                captureStandardError,
+                cancellationToken,
+                processStarted).GetAwaiter().GetResult();
+        }
+
+        public static async Task<MediaProcessResult> RunAsync(
+            string fileName,
+            string arguments,
+            TimeSpan timeout,
+            bool captureStandardOutput = true,
+            bool captureStandardError = false,
+            CancellationToken cancellationToken = default,
+            Action<Process> processStarted = null)
+        {
+            if (cancellationToken.IsCancellationRequested)
+                return MediaProcessResult.CanceledBeforeStart();
+
+            var startInfo = new ProcessStartInfo(fileName, arguments)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = captureStandardOutput,
+                RedirectStandardError = captureStandardError
+            };
+            if (captureStandardOutput)
+                startInfo.StandardOutputEncoding = Encoding.UTF8;
+            if (captureStandardError)
+                startInfo.StandardErrorEncoding = Encoding.UTF8;
+
+            using (Process process = new Process { StartInfo = startInfo })
+            {
+                if (!process.Start())
+                    throw new InvalidOperationException("无法启动媒体处理进程");
+
+                ProcessTracker.Track(process);
+                processStarted?.Invoke(process);
+
+                Task<byte[]> standardOutputTask = captureStandardOutput
+                    ? ReadAllBytesAsync(process.StandardOutput.BaseStream)
+                    : Task.FromResult(Array.Empty<byte>());
+                Task<string> standardErrorTask = captureStandardError
+                    ? process.StandardError.ReadToEndAsync()
+                    : Task.FromResult(string.Empty);
+
+                bool timedOut = false;
+                bool canceled = false;
+                using (var timeoutSource = new CancellationTokenSource())
+                using (var waitSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token))
+                {
+                    if (timeout > TimeSpan.Zero)
+                        timeoutSource.CancelAfter(timeout);
+
+                    try
+                    {
+                        await process.WaitForExitAsync(waitSource.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        canceled = cancellationToken.IsCancellationRequested;
+                        timedOut = !canceled;
+                        KillProcessTree(process);
+                        await WaitForExitAfterKillAsync(process).ConfigureAwait(false);
+                    }
+                }
+
+                byte[] standardOutput = await standardOutputTask.ConfigureAwait(false);
+                string standardError = await standardErrorTask.ConfigureAwait(false);
+                return new MediaProcessResult(
+                    process.ExitCode,
+                    timedOut,
+                    canceled,
+                    standardOutput,
+                    standardError);
+            }
+        }
+
+        private static async Task<byte[]> ReadAllBytesAsync(Stream stream)
+        {
+            using (var memory = new MemoryStream())
+            {
+                await stream.CopyToAsync(memory).ConfigureAwait(false);
+                return memory.ToArray();
+            }
+        }
+
+        private static void KillProcessTree(Process process)
+        {
+            try
+            {
+                if (!process.HasExited)
+                    process.Kill(entireProcessTree: true);
+            }
+            catch
+            {
+                try
+                {
+                    if (!process.HasExited)
+                        process.Kill();
+                }
+                catch
+                {
+                }
+            }
+        }
+
+        private static async Task WaitForExitAfterKillAsync(Process process)
+        {
+            try
+            {
+                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+            }
+            catch
+            {
+            }
+        }
+    }
+}

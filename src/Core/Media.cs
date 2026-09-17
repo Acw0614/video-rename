@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -34,7 +34,7 @@ namespace VideoRename
         public static readonly string[] VIDEO_EXT = { ".mp4",".m4v",".avi",".divx",".mkv",".mov",".qt",".wmv",".asf",".flv",".f4v",".webm",".mpeg",".mpg",".mpe",".m1v",".m2v",".vob",".3gp",".3g2",".ts",".m2ts",".mts",".tp",".trp",".rm",".rmvb",".ogv",".ogm",".mxf",".wtv",".dvr-ms",".nsv",".dav",".mod",".tod",".h264",".h265",".hevc",".ivf" };
         public static readonly string[] IMAGE_EXT = { ".jpg",".jpeg",".png",".webp",".bmp",".gif" };
 
-        public const string DEFAULT_TEMPLATE = "[{size}-{resolution}-{duration}]";
+        public const string DEFAULT_TEMPLATE = TemplateTokens.DEFAULT_TEMPLATE;
         public static string LastError { get; private set; }
 
         public static string FindTool(string name)
@@ -70,12 +70,12 @@ namespace VideoRename
 
         public static string FormatDur(double sec)
         {
-            if (sec < 0) return "00:00";
-            int h = (int)(sec / 3600);
-            int m = (int)((sec % 3600) / 60);
-            int s = (int)(sec % 60);
-            if (h > 0) return string.Format("{0}:{1:D2}:{2:D2}", h, m, s);
-            return string.Format("{0:D2}:{1:D2}", m, s);
+            return TemplateTokens.FormatDuration(sec);
+        }
+
+        public static string FormatResolutionP(int h)
+        {
+            return TemplateTokens.FormatResolutionP(h);
         }
 
         public static string SimplifyRes(int w, int h)
@@ -102,13 +102,11 @@ namespace VideoRename
         public static string ReadResFfprobe(string ffprobe, string file)
         {
             try {
-                var psi = new ProcessStartInfo(ffprobe, string.Format("-v quiet -show_streams -select_streams v:0 -show_entries stream=width,height \"{0}\"", file)) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true, StandardOutputEncoding = Encoding.UTF8 };
-                using (Process p = Process.Start(psi)) {
-                    string o = p.StandardOutput.ReadToEnd();
-                    if (!p.WaitForExit(5000)) { try { p.Kill(); } catch { } return null; }
-                    var m = Regex.Match(o, @"width=(\d+).*?height=(\d+)", RegexOptions.Singleline);
-                    if (m.Success) return string.Format("{0}x{1}", m.Groups[1].Value, m.Groups[2].Value);
-                }
+                string args = string.Format("-v quiet -show_streams -select_streams v:0 -show_entries stream=width,height \"{0}\"", file);
+                var result = MediaProcessRunner.Run(ffprobe, args, TimeSpan.FromSeconds(5));
+                if (result.TimedOut || result.Canceled) return null;
+                var m = Regex.Match(result.StandardOutput, @"width=(\d+).*?height=(\d+)", RegexOptions.Singleline);
+                if (m.Success) return string.Format("{0}x{1}", m.Groups[1].Value, m.Groups[2].Value);
             } catch { }
             return null;
         }
@@ -117,19 +115,16 @@ public static int FindCoverStreamIndex(string ffprobe, string file)
         {
             try {
                 string args = string.Format("-v quiet -show_streams -show_entries stream=index:stream_disposition=attached_pic \"{0}\"", file);
-                ProcessStartInfo ps = new ProcessStartInfo(ffprobe, args) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true, StandardOutputEncoding = Encoding.UTF8 };
-                using (Process p = Process.Start(ps)) {
-                    string o = p.StandardOutput.ReadToEnd();
-                    if (!p.WaitForExit(5000)) { try { p.Kill(); } catch { } return -1; }
-                    foreach (Match blk in Regex.Matches(o, @"\[STREAM\]([\s\S]*?)\[/STREAM\]")) {
-                        string b = blk.Groups[1].Value;
-                        if (!Regex.IsMatch(b, @"attached_pic=1")) continue;
-                        Match im = Regex.Match(b, @"index=(\d+)");
-                        if (im.Success) {
-                            int result = int.Parse(im.Groups[1].Value);
-                            System.Diagnostics.Debug.WriteLine($"[FindCoverStreamIndex] file={file}, found cover at index={result}");
-                            return result;
-                        }
+                var result = MediaProcessRunner.Run(ffprobe, args, TimeSpan.FromSeconds(5));
+                if (result.TimedOut || result.Canceled) return -1;
+                foreach (Match blk in Regex.Matches(result.StandardOutput, @"\[STREAM\]([\s\S]*?)\[/STREAM\]")) {
+                    string b = blk.Groups[1].Value;
+                    if (!Regex.IsMatch(b, @"attached_pic=1")) continue;
+                    Match im = Regex.Match(b, @"index=(\d+)");
+                    if (im.Success) {
+                        int index = int.Parse(im.Groups[1].Value);
+                        System.Diagnostics.Debug.WriteLine($"[FindCoverStreamIndex] file={file}, found cover at index={index}");
+                        return index;
                     }
                 }
             } catch { }
@@ -141,18 +136,15 @@ public static int FindCoverStreamIndex(string ffprobe, string file)
         {
             try {
                 string args = string.Format("-v quiet -show_streams -show_entries stream=codec_type \"{0}\"", file);
-                ProcessStartInfo ps = new ProcessStartInfo(ffprobe, args) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true, StandardOutputEncoding = Encoding.UTF8 };
-                using (Process p = Process.Start(ps)) {
-                    string o = p.StandardOutput.ReadToEnd();
-                    if (!p.WaitForExit(5000)) { try { p.Kill(); } catch { }; return 0; }
-                    int count = 0;
-                    foreach (Match blk in Regex.Matches(o, @"\[STREAM\]([\s\S]*?)\[/STREAM\]")) {
-                        string b = blk.Groups[1].Value;
-                        if (Regex.IsMatch(b, @"codec_type=video")) count++;
-                    }
-                    System.Diagnostics.Debug.WriteLine($"[CountVideoStreams] file={file}, videoStreamCount={count}");
-                    return count;
+                var result = MediaProcessRunner.Run(ffprobe, args, TimeSpan.FromSeconds(5));
+                if (result.TimedOut || result.Canceled) return 0;
+                int count = 0;
+                foreach (Match blk in Regex.Matches(result.StandardOutput, @"\[STREAM\]([\s\S]*?)\[/STREAM\]")) {
+                    string b = blk.Groups[1].Value;
+                    if (Regex.IsMatch(b, @"codec_type=video")) count++;
                 }
+                System.Diagnostics.Debug.WriteLine($"[CountVideoStreams] file={file}, videoStreamCount={count}");
+                return count;
             } catch { }
             return 0;
         }
@@ -161,16 +153,13 @@ public static int FindCoverStreamIndex(string ffprobe, string file)
         {
             try {
                 string args = string.Format("-v quiet -show_streams -show_entries stream=index \"{0}\"", file);
-                ProcessStartInfo ps = new ProcessStartInfo(ffprobe, args) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true, StandardOutputEncoding = Encoding.UTF8 };
-                using (Process p = Process.Start(ps)) {
-                    string o = p.StandardOutput.ReadToEnd();
-                    if (!p.WaitForExit(5000)) { try { p.Kill(); } catch { } return 0; }
-                    int count = 0;
-                    foreach (Match m in Regex.Matches(o, @"index=(\d+)")) {
-                        if (m.Success) count++;
-                    }
-                    return count;
+                var result = MediaProcessRunner.Run(ffprobe, args, TimeSpan.FromSeconds(5));
+                if (result.TimedOut || result.Canceled) return 0;
+                int count = 0;
+                foreach (Match m in Regex.Matches(result.StandardOutput, @"index=(\d+)")) {
+                    if (m.Success) count++;
                 }
+                return count;
             } catch { }
             return 0;
         }
@@ -190,33 +179,29 @@ public static int FindCoverStreamIndex(string ffprobe, string file)
             try
             {
                 string args = string.Format("-v quiet -show_streams -show_entries stream=index,codec_type,codec_name,width,height,disposition.attached_pic -of json \"{0}\"", video);
-                ProcessStartInfo ps = new ProcessStartInfo(ffprobe, args) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true, StandardOutputEncoding = Encoding.UTF8 };
-                using (Process p = Process.Start(ps))
-                {
-                    string json = p.StandardOutput.ReadToEnd();
-                    if (!p.WaitForExit(5000)) { try { p.Kill(); } catch { } return null; }
+                var result = MediaProcessRunner.Run(ffprobe, args, TimeSpan.FromSeconds(5));
+                if (result.TimedOut || result.Canceled) return null;
 
-                    var streams = new List<StreamInfo>();
-                    using (JsonDocument doc = JsonDocument.Parse(json))
+                var streams = new List<StreamInfo>();
+                using (JsonDocument doc = JsonDocument.Parse(result.StandardOutput))
+                {
+                    foreach (var element in doc.RootElement.GetProperty("streams").EnumerateArray())
                     {
-                        foreach (var element in doc.RootElement.GetProperty("streams").EnumerateArray())
+                        int index = element.GetProperty("index").GetInt32();
+                        string codecType = element.GetProperty("codec_type").GetString();
+                        string codecName = element.TryGetProperty("codec_name", out var cn) ? cn.GetString() : "";
+                        int width = element.TryGetProperty("width", out var w) ? w.GetInt32() : 0;
+                        int height = element.TryGetProperty("height", out var h) ? h.GetInt32() : 0;
+                        int attachedPic = 0;
+                        if (element.TryGetProperty("disposition", out var disp) && disp.TryGetProperty("attached_pic", out var ap))
                         {
-                            int index = element.GetProperty("index").GetInt32();
-                            string codecType = element.GetProperty("codec_type").GetString();
-                            string codecName = element.TryGetProperty("codec_name", out var cn) ? cn.GetString() : "";
-                            int width = element.TryGetProperty("width", out var w) ? w.GetInt32() : 0;
-                            int height = element.TryGetProperty("height", out var h) ? h.GetInt32() : 0;
-                            int attachedPic = 0;
-                            if (element.TryGetProperty("disposition", out var disp) && disp.TryGetProperty("attached_pic", out var ap))
-                            {
-                                attachedPic = ap.GetInt32();
-                            }
-                            streams.Add(new StreamInfo { Index = index, CodecType = codecType, CodecName = codecName, Width = width, Height = height, AttachedPic = attachedPic });
+                            attachedPic = ap.GetInt32();
                         }
+                        streams.Add(new StreamInfo { Index = index, CodecType = codecType, CodecName = codecName, Width = width, Height = height, AttachedPic = attachedPic });
                     }
-                    streams.Sort((a, b) => a.Index.CompareTo(b.Index));
-                    return streams;
                 }
+                streams.Sort((a, b) => a.Index.CompareTo(b.Index));
+                return streams;
             }
             catch (Exception ex)
             {
@@ -294,13 +279,11 @@ public static int FindCoverStreamIndex(string ffprobe, string file)
         public static double? ReadDurationSeconds(string ffprobe, string file)
         {
             try {
-                var psi = new ProcessStartInfo(ffprobe, string.Format("-v quiet -show_entries format=duration \"{0}\"", file)) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true, StandardOutputEncoding = Encoding.UTF8 };
-                using (Process p = Process.Start(psi)) {
-                    string o = p.StandardOutput.ReadToEnd();
-                    if (!p.WaitForExit(5000)) { try { p.Kill(); } catch { } return null; }
-                    var match = Regex.Match(o, @"duration=([\d.]+)");
-                    if (match.Success && double.TryParse(match.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double d) && d >= 0) return d;
-                }
+                string args = string.Format("-v quiet -show_entries format=duration \"{0}\"", file);
+                var result = MediaProcessRunner.Run(ffprobe, args, TimeSpan.FromSeconds(5));
+                if (result.TimedOut || result.Canceled) return null;
+                var match = Regex.Match(result.StandardOutput, @"duration=([\d.]+)");
+                if (match.Success && double.TryParse(match.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double d) && d >= 0) return d;
             } catch { }
             return null;
         }
@@ -362,15 +345,39 @@ public static int FindCoverStreamIndex(string ffprobe, string file)
             string videoDir = Path.GetDirectoryName(video);
             string tmp = Path.Combine(videoDir, $"vc_tmp_{Guid.NewGuid():N}.mp4");
             string args = string.Format("-y -fflags +genpts -i \"{0}\" -i \"{1}\" {2} -c copy -disposition:v:{3} attached_pic \"{4}\"", video, image, mapArgs, newCoverIndex, tmp);
-                        try {
-                ProcessStartInfo psi = new ProcessStartInfo(ffmpeg, args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
-                using (Process p = Process.Start(psi))
+            try {
+                MediaProcessResult result = MediaProcessRunner.Run(
+                    ffmpeg,
+                    args,
+                    TimeSpan.FromMinutes(30),
+                    captureStandardError: true);
+                if (result.TimedOut)
                 {
-                    string stderr = p.StandardError.ReadToEnd();
-                                        p.WaitForExit();
-                                    }
+                    TryDeleteFile(tmp);
+                    LastError = "封面写入超时";
+                    return false;
+                }
+                if (result.Canceled || result.ExitCode != 0)
+                {
+                    TryDeleteFile(tmp);
+                    LastError = string.IsNullOrWhiteSpace(result.StandardError)
+                        ? "封面写入失败"
+                        : "封面写入失败: " + result.StandardError.Trim();
+                    return false;
+                }
+                try
+                {
+                    if (File.Exists(tmp))
+                    {
+                        using (FileStream fs = new FileStream(tmp, FileMode.Open, FileAccess.Write))
+                            fs.Flush(true);
+                    }
+                }
+                catch
+                {
+                }
                 if (!File.Exists(tmp)) { LastError = $"ffmpeg未生成输出文件 (视频存在={File.Exists(video)} 图片存在={File.Exists(image)})"; return false; }
-                if (!FileOperations.ReplaceWithRetry(tmp, video))
+                if (!FileOperations.ReplaceWithRetry(tmp, video, 20, 750))
                 {
                     try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
                     LastError = $"文件替换失败: {FileOperations.LastError}";
@@ -380,6 +387,11 @@ public static int FindCoverStreamIndex(string ffprobe, string file)
                 return true;
             }
             catch (Exception ex) { LastError = "异常: " + ex.Message; return false; }
+        }
+
+        private static void TryDeleteFile(string path)
+        {
+            try { if (File.Exists(path)) File.Delete(path); } catch { }
         }
 
         public static string BuildNewName(string file, string template, out string skipMsg)
@@ -428,31 +440,36 @@ public static int FindCoverStreamIndex(string ffprobe, string file)
 
             string size = FormatSize(new FileInfo(file).Length);
             string res = SimplifyRes(w, h);
+            string resP = FormatResolutionP(h);
             string durStr = FormatDur(durSec);
 
             bool hasName = template.Contains("{name}");
             bool hasExt = template.Contains("{ext}");
 
+            string date = DateTime.Now.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
             string newName = template
                 .Replace("{size}", size)
+                .Replace("{resolutionP}", resP)
                 .Replace("{resolution}", res)
                 .Replace("{duration}", durStr)
                 .Replace("{name}", nameWithoutExt)
+                .Replace("{date}", date)
                 .Replace("{ext}", ext.TrimStart('.'));
 
             newName = CleanName(newName);
 
             string baseNameWithoutSuffix = Regex.Replace(nameWithoutExt, @"\[[^\]]*\]\s*$", "", RegexOptions.IgnoreCase).Trim();
+            baseNameWithoutSuffix = Regex.Replace(baseNameWithoutSuffix, @"【[^】]*】\s*$", "", RegexOptions.IgnoreCase).Trim();
 
-            string finalName;
-            if (hasName)
-            {
-                finalName = newName;
-            }
-            else
-            {
-                finalName = baseNameWithoutSuffix + newName;
-            }
+           string finalName;
+           if (hasName)
+           {
+               finalName = newName;
+           }
+           else
+           {
+                finalName = baseNameWithoutSuffix + "【" + newName + "】";
+           }
 
             if (hasExt && finalName.EndsWith(ext.TrimStart('.'), StringComparison.OrdinalIgnoreCase))
             {
