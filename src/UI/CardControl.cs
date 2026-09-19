@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -8,141 +8,6 @@ using System.Windows.Forms;
 
 namespace VideoRename
 {
-    // ------------------ DotButton -----------------
-    internal class DotButton : Control
-    {
-        private string kind;
-        private Color dotColor = Color.FromArgb(255, 200, 195, 184);
-
-        public DotButton(string kind)
-        {
-            this.kind = kind;
-            base.Size = new Size(20, 20);
-            Cursor = Cursors.Hand;
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            base.OnPaint(e);
-            Color color = dotColor;
-            if (kind == "close") color = Color.FromArgb(255, 224, 102, 92);
-            else if (kind == "max") color = Color.FromArgb(255, 158, 196, 125);
-            else if (kind == "dark") color = (Theme.Dark ? Color.White : Color.FromArgb(255, 30, 30, 30));
-            using SolidBrush brush = new SolidBrush(color);
-            e.Graphics.FillEllipse(brush, 4, 4, 12, 12);
-        }
-
-        protected override void OnMouseEnter(EventArgs e)
-        {
-            base.OnMouseEnter(e);
-            dotColor = (Theme.Dark ? Color.FromArgb(255, 190, 190, 190) : Color.FromArgb(255, 120, 112, 96));
-            Invalidate();
-        }
-
-        protected override void OnMouseLeave(EventArgs e)
-        {
-            base.OnMouseLeave(e);
-            dotColor = ((kind == "close") ? Color.FromArgb(255, 224, 102, 92) : ((kind == "max") ? Color.FromArgb(255, 158, 196, 125) : ((!((kind == "dark"))) ? Color.FromArgb(255, 200, 195, 184) : (Theme.Dark ? Color.White : Color.FromArgb(255, 30, 30, 30)))));
-            Invalidate();
-        }
-    }
-
-    // ------------------ FadeOverlay -----------------
-    internal class FadeOverlay : Control
-    {
-        private bool top;
-        private float level;
-
-        public float Level
-        {
-            get { return level; }
-            set { level = value; Invalidate(); }
-        }
-
-        protected override CreateParams CreateParams
-        {
-            get { CreateParams cp = base.CreateParams; cp.ExStyle |= 32; return cp; }
-        }
-
-        public FadeOverlay(bool top)
-        {
-            this.top = top;
-            SetStyle(ControlStyles.SupportsTransparentBackColor, true);
-            BackColor = Color.Transparent;
-            base.Enabled = false;
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            if (level <= 0.01f) return;
-            Graphics g = e.Graphics;
-            int alpha = (int)(200f * Math.Min(1f, level));
-            Color c1 = (top ? Color.FromArgb(alpha, Theme.BG) : Color.Transparent);
-            Color c2 = (top ? Color.Transparent : Color.FromArgb(alpha, Theme.BG));
-            using LinearGradientBrush brush = new LinearGradientBrush(base.ClientRectangle, c1, c2, LinearGradientMode.Vertical);
-            g.FillRectangle(brush, base.ClientRectangle);
-        }
-    }
-
-    // ------------------ GhostButton -----------------
-    internal class GhostButton : Control
-    {
-        private bool hovered;
-        private bool borderless;
-
-        public GhostButton(bool borderless)
-        {
-            this.borderless = borderless;
-            base.Size = new Size(80, 28);
-            Cursor = Cursors.Hand;
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.Selectable | ControlStyles.SupportsTransparentBackColor, true);
-            BackColor = Color.Transparent;
-            TabStop = false;
-        }
-
-       protected override void OnMouseEnter(EventArgs e)
-        {
-            base.OnMouseEnter(e);
-            hovered = true;
-            Invalidate();
-        }
-
-        protected override void OnMouseLeave(EventArgs e)
-        {
-            base.OnMouseLeave(e);
-            hovered = false;
-            Invalidate();
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            base.OnPaint(e);
-            Graphics g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            if (borderless) BackColor = Color.Transparent;
-
-            TextFormatFlags flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine;
-            if (Enabled)
-            {
-                TextRenderer.DrawText(g, Text, Font, ClientRectangle, ForeColor, flags);
-            }
-            else
-            {
-                TextRenderer.DrawText(g, Text, Font, ClientRectangle, Color.Gray, flags);
-            }
-
-            if (borderless) return;
-
-            Rectangle rect = new Rectangle(1, 1, base.Width - 3, base.Height - 3);
-            Color back = hovered ? Theme.Drop : Theme.Panel;
-            using (SolidBrush brush = new SolidBrush(back))
-                g.FillRectangle(brush, rect);
-            using (Pen pen = new Pen(Theme.Border, 1f))
-                g.DrawRectangle(pen, rect);
-        }
-    }
-
-    // ------------------ CardControl -----------------
     internal class CardControl : Panel
     {
         private Panel thumb;
@@ -162,14 +27,13 @@ namespace VideoRename
         public bool AnimPlayed { get; private set; }
         public bool ThumbStarted { get; set; }
 
-public CardControl(VideoItem item, MainForm owner)
+        public CardControl(VideoItem item, MainForm owner)
         {
             CardControl cardControl = this;
             Item = item;
-           base.Height = 96;
+            base.Height = 96;
             BackColor = Theme.Back;
             Cursor = Cursors.Hand;
-            // Initialize animation targets to current position to prevent issues if StopEntranceAnimation called before PlayEntrance
             animStartY = base.Location.Y;
             animTargetY = base.Location.Y;
             EventHandler value = delegate { hover = true; Invalidate(); };
@@ -246,24 +110,22 @@ public CardControl(VideoItem item, MainForm owner)
             {
                 if (!cardControl.Item.isImage) { owner.OpenFramePicker(cardControl.Item); }
             };
-			btnRemove = new GhostButton(true)
-			{
-				Text = "移除",
-				ForeColor = Theme.Dim,
-				Font = new Font("Microsoft YaHei UI", 9f)
-			};
-			btnRemove.Click += delegate { owner.RemoveCard(cardControl); };
-			base.Controls.Add(btnRemove);
-			
-			base.Controls.Add(btnFrame);
+            btnRemove = new GhostButton(true)
+            {
+                Text = "移除",
+                ForeColor = Theme.Dim,
+                Font = new Font("Microsoft YaHei UI", 9f)
+            };
+            btnRemove.Click += delegate { owner.RemoveCard(cardControl); };
+            base.Controls.Add(btnRemove);
+            base.Controls.Add(btnFrame);
             AllowDrop = true;
             DragEnter += (s, e) => { if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy; };
             DragDrop += (s, e) => { string[] files = (string[])e.Data.GetData(DataFormats.FileDrop); owner.AddFiles(files.ToList()); };
-
-ToolTip toolTip = new ToolTip();
-			toolTip.SetToolTip(thumb, "点击播放视频");
-			toolTip.SetToolTip(btnFrame, "点击选取视频帧作为封面");
-			toolTip.SetToolTip(btnRemove, "点击移除此项");
+            ToolTip toolTip = new ToolTip();
+            toolTip.SetToolTip(thumb, "点击播放视频");
+            toolTip.SetToolTip(btnFrame, "点击选取视频帧作为封面");
+            toolTip.SetToolTip(btnRemove, "点击移除此项");
             base.Resize += delegate { LayoutButtons(); };
             LayoutButtons();
         }
@@ -273,7 +135,6 @@ ToolTip toolTip = new ToolTip();
         {
             if (Item.isImage) return;
             if (editNameBox != null && editNameBox.Visible) return;
-            
             editNameBox = new TextBox
             {
                 Text = Item.name,
@@ -298,7 +159,7 @@ ToolTip toolTip = new ToolTip();
             editNameBox.SelectAll();
             lblName.Visible = false;
         }
-        
+
         private void CommitRename()
         {
             if (editNameBox == null || !editNameBox.Visible) return;
@@ -308,21 +169,21 @@ ToolTip toolTip = new ToolTip();
             editNameBox.Dispose();
             editNameBox = null;
             lblName.Visible = true;
-            
             if (string.IsNullOrEmpty(newName) || newName == Item.name) return;
             try
             {
-                string dir = System.IO.Path.GetDirectoryName(Item.path);
-                string ext = System.IO.Path.GetExtension(Item.path);
-                string newPath = System.IO.Path.Combine(dir, newName + ext);
-                if (System.IO.File.Exists(newPath)) return;
-                System.IO.File.Move(Item.path, newPath);
+                string dir = Path.GetDirectoryName(Item.path);
+                string ext = Path.GetExtension(Item.path);
+                string newPath = Path.Combine(dir, newName + ext);
+                if (File.Exists(newPath)) return;
+                File.Move(Item.path, newPath);
                 Item.path = newPath;
                 Item.name = newName;
                 lblName.Text = newName;
             }
             catch { }
         }
+
         private void Play(MainForm owner)
         {
             if (Item.isImage) { return; }
@@ -335,7 +196,7 @@ ToolTip toolTip = new ToolTip();
             catch { }
         }
 
-public void PlayEntrance(int startY, int targetY, int delayMs)
+        public void PlayEntrance(int startY, int targetY, int delayMs)
         {
             animStartY = startY;
             animTargetY = targetY;
@@ -345,29 +206,23 @@ public void PlayEntrance(int startY, int targetY, int delayMs)
             animTimer.Enabled = true;
         }
 
-        // New method to stop entrance animation without changing position
-        // (LayoutCards will set the correct position after calling this)
         public void StopEntranceAnimation()
         {
             if (animTimer != null && animTimer.Enabled)
             {
                 animTimer.Enabled = false;
                 AnimPlayed = true;
-                // Immediately snap to target position to prevent any pending timer ticks from moving it
-                // Also update animStartY to match animTargetY so any queued tick won't move card back
                 base.Location = new Point(base.Location.X, animTargetY);
                 animStartY = animTargetY;
             }
         }
 
-        // Called after LayoutCards.SetBounds to update animTargetY so any pending timer tick won't move card
         public void UpdateAnimTargetY()
         {
             animTargetY = base.Location.Y;
-            animStartY = animTargetY; // Critical: prevent residual ticks from moving card back
+            animStartY = animTargetY;
         }
 
-        // Reset animation state for new cards so they animate on first appearance
         public void ResetAnimationState()
         {
             AnimPlayed = false;
@@ -393,17 +248,17 @@ public void PlayEntrance(int startY, int targetY, int delayMs)
             lblStatus.ForeColor = Item.statusColor;
         }
 
-public void ApplyTheme()
-		{
-			BackColor = Theme.Back;
-			thumb.BackColor = Theme.Drop;
-			lblName.ForeColor = Theme.Text;
-			lblMeta.ForeColor = Theme.Dim;
-			lblStatus.ForeColor = Item.statusColor;
-			btnFrame.ForeColor = Theme.Gold;
-			btnRemove.ForeColor = Theme.Dim;
-			Invalidate();
-		}
+        public void ApplyTheme()
+        {
+            BackColor = Theme.Back;
+            thumb.BackColor = Theme.Drop;
+            lblName.ForeColor = Theme.Text;
+            lblMeta.ForeColor = Theme.Dim;
+            lblStatus.ForeColor = Item.statusColor;
+            btnFrame.ForeColor = Theme.Gold;
+            btnRemove.ForeColor = Theme.Dim;
+            Invalidate();
+        }
 
         private string MetaText(VideoItem item)
         {
@@ -420,7 +275,7 @@ public void ApplyTheme()
             return ((double)bytes / Math.Pow(1024.0, num)).ToString("0.##") + " " + array[num];
         }
 
-private void LayoutButtons()
+        private void LayoutButtons()
         {
             if (btnFrame != null)
             {
@@ -428,17 +283,11 @@ private void LayoutButtons()
                 int rightMargin = 12;
                 int btnH = 28;
                 int gap = 6;
-
-                // Right-aligned buttons: [选帧封面] on top, [删除] on bottom (vertical stack)
-                // Fixed sizes avoid truncation while keeping both buttons aligned.
                 int buttonWidth = 120;
                 btnFrame.Size = new Size(buttonWidth, btnH);
                 btnRemove.Size = new Size(buttonWidth, btnH);
                 btnFrame.Location = new Point(w - rightMargin - buttonWidth, 16);
                 btnRemove.Location = new Point(w - rightMargin - buttonWidth, btnFrame.Bottom + gap);
-
-                // Ensure buttons don't go off left edge (minimum card width ~200)
-                // Dynamic label width: fit between thumb (152) and buttons
                 int btnW = buttonWidth;
                 int labelW = Math.Max(80, w - 152 - btnW - 24);
                 if (lblName != null) lblName.Width = labelW;
@@ -446,12 +295,12 @@ private void LayoutButtons()
                 if (lblStatus != null) lblStatus.Width = labelW;
             }
         }
+
         private void Thumb_Paint(object sender, PaintEventArgs e)
         {
             Graphics g = e.Graphics;
-            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
             Rectangle rect = thumb.ClientRectangle;
-            // Inset by 1px to ensure border is fully visible and not clipped at edges
             using (Pen pen = new Pen(Theme.Gold, 1f))
             {
                 g.DrawRectangle(pen, rect.X + 1, rect.Y + 1, rect.Width - 3, rect.Height - 3);
@@ -464,7 +313,6 @@ private void LayoutButtons()
                 int n3 = (int)((float)thumbImg.Width * n2);
                 int n4 = (int)((float)thumbImg.Height * n2);
                 g.DrawImage(thumbImg, r.X + (r.Width - n3) / 2, r.Y + (r.Height - n4) / 2, n3, n4);
-                // Draw play triangle on top of thumbnail
             }
             int n5 = rect.X + rect.Width / 2;
             int n6 = rect.Y + rect.Height / 2;

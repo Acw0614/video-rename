@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -94,6 +94,7 @@ namespace VideoRename
                 try
                 {
                     var menu = new FieldMenu();
+                    menu.OnFieldClicked += (s, args) => { txtTemplate.AddField(args.Label); menu.Close(); };
                     menu.ShowBelow(btnDefault, TemplateTokens.GetFieldLabels(), "扩展名");
                 }
                 catch (Exception ex)

@@ -1,4 +1,4 @@
-# Video Rename Tool
+﻿# Video Rename Tool
 
 视频文件批量重命名工具 - Windows 桌面应用
 
@@ -36,7 +36,7 @@
 
 ``` powershell
 # 克隆仓库
-git clone <repository-url>
+git clone https://github.com/Acw0614/video-rename.git
 cd video-rename-dev
 
 # 还原依赖

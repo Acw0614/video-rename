@@ -13,6 +13,9 @@ namespace VideoRename
         private readonly Panel menuPanel;
         private readonly ToolTip _toolTip;
         private int hoverIndex = -1;
+        private Point mouseDownPos;
+        private bool isDragging = false;
+        private bool mouseDown = false;
 
         private static readonly Dictionary<string, string> Descriptions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -43,6 +46,7 @@ namespace VideoRename
             menuPanel.Paint += MenuPanel_Paint;
             menuPanel.MouseMove += MenuPanel_MouseMove;
             menuPanel.MouseDown += MenuPanel_MouseDown;
+            menuPanel.MouseUp += MenuPanel_MouseUp;
             menuPanel.Leave += (s, e) =>
             {
                 hoverIndex = -1;
@@ -117,21 +121,60 @@ namespace VideoRename
                 {
                     string desc;
                     if (Descriptions.TryGetValue(labels[index], out desc) && !string.IsNullOrEmpty(desc))
-                        _toolTip.SetToolTip(menuPanel, desc + "（拖拽到命名框插入）");
+                        _toolTip.SetToolTip(menuPanel, desc + "（单击插入或拖拽到命名框）");
                     else
-                        _toolTip.SetToolTip(menuPanel, "拖拽到命名框插入");
+                        _toolTip.SetToolTip(menuPanel, "单击插入或拖拽到命名框");
+                }
+            }
+        
+            if (mouseDown && !isDragging)
+            {
+                int dx = e.X - mouseDownPos.X;
+                int dy = e.Y - mouseDownPos.Y;
+                if (Math.Abs(dx) > 5 || Math.Abs(dy) > 5)
+                {
+                    isDragging = true;
+                    int dragIndex = HitTest(mouseDownPos);
+                    if (dragIndex >= 0 && dragIndex < labels.Count)
+                    {
+                        var data = new DataObject("FieldLabel", labels[dragIndex]);
+                        menuPanel.DoDragDrop(data, DragDropEffects.Copy);
+                    }
+                    mouseDown = false;
                 }
             }
         }
 
         private void MenuPanel_MouseDown(object sender, MouseEventArgs e)
         {
-            int index = HitTest(e.Location);
-            if (index >= 0 && index < labels.Count && e.Button == MouseButtons.Left)
+            if (e.Button == MouseButtons.Left)
             {
-                var data = new DataObject("FieldLabel", labels[index]);
-                menuPanel.DoDragDrop(data, DragDropEffects.Copy);
+                mouseDownPos = e.Location;
+                mouseDown = true;
+                isDragging = false;
             }
+        }
+
+        private void MenuPanel_MouseUp(object sender, MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left && mouseDown && !isDragging)
+            {
+                int index = HitTest(e.Location);
+                if (index >= 0 && index < labels.Count)
+                {
+                    OnFieldClicked?.Invoke(this, new FieldClickedEventArgs(labels[index]));
+                }
+            }
+            mouseDown = false;
+            isDragging = false;
+        }
+
+        public event EventHandler<FieldClickedEventArgs> OnFieldClicked;
+
+        public class FieldClickedEventArgs : EventArgs
+        {
+            public string Label { get; }
+            public FieldClickedEventArgs(string label) { Label = label; }
         }
 
         private void MenuPanel_Paint(object sender, PaintEventArgs e)

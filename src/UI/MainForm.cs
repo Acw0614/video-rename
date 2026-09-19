@@ -1,4 +1,4 @@
-// VideoRename, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null
+﻿// VideoRename, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null
 // VideoRename.MainForm
 using System;
 using System.Collections.Concurrent;
@@ -380,6 +380,7 @@ namespace VideoRename
                 try
                 {
                     var menu = new FieldMenu();
+                    menu.OnFieldClicked += (s, args) => { tplBox.AddField(args.Label); menu.Close(); };
                     menu.ShowBelow(btnReset, TemplateTokens.GetFieldLabels(), "扩展名");
                 }
                 catch (Exception ex)

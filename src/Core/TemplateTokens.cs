@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text.RegularExpressions;
@@ -68,10 +68,11 @@ namespace VideoRename
             if (current.Length == 0)
                 return label;
 
-            if (current.Length > 0 && current[current.Length - 1] != '-' && current[current.Length - 1] != '_' && current[current.Length - 1] != ' ')
-                return current + "-" + label;
+            // Strip trailing separators before appending
+            while (current.Length > 0 && (current[current.Length - 1] == '-' || current[current.Length - 1] == '_' || current[current.Length - 1] == ' '))
+                current = current.Substring(0, current.Length - 1);
 
-            return current + label;
+            return current + "-" + label;
         }
 
         public static string NormalizeTemplate(string template)
@@ -86,6 +87,10 @@ namespace VideoRename
                 .Replace("{resolution}-{duration}", "{resolutionP}-{duration}");
 
             result = Regex.Replace(result, @"(\{(?:name|ext|size|resolutionP|resolution|duration|date)\})(\{(?:name|ext|size|resolutionP|resolution|duration|date)\})", "-");
+
+            // Strip trailing separators
+            while (result.Length > 0 && (result[result.Length - 1] == '-' || result[result.Length - 1] == '_' || result[result.Length - 1] == ' '))
+                result = result.Substring(0, result.Length - 1);
 
             return result;
         }

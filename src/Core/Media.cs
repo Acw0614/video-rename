@@ -14,18 +14,6 @@ using System.Windows.Forms;
 
 namespace VideoRename
 {
-    // ---------------- 配置存储 ----------------
-    // ---------------- 重命名结果 ----------------
-    public class RenameResult { public bool ok; public string msg; public string newPath; }
-
-    // ---------------- 视频项目 ----------------
-    public class VideoItem
-    {
-        public string path, name, status; public Color statusColor;
-        public bool isImage, hasCover;
-        public int width, height; public double duration;
-        public string resolution, size, durationStr;
-    }
 
     // ---------------- 媒体处理核心 ----------------
     public static class Media

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Drawing;
@@ -386,29 +386,33 @@ namespace VideoRename
             if (selectedIndex < 0 || selectedIndex >= tokens.Count)
                 return;
 
-            // If there is a previous token, remove its separator (since the deleted token'"'"'s separator belongs to the previous token visually)
             tokens.RemoveAt(selectedIndex);
-
-            if (selectedIndex > 0 && selectedIndex < tokens.Count)
-            {
-                var prev = tokens[selectedIndex - 1];
-                if (string.IsNullOrEmpty(prev.Separator))
-                {
-                    tokens[selectedIndex - 1] = new GroupToken(prev.Label, "-");
-                }
-            }
 
             if (tokens.Count > 0)
             {
                 selectedIndex = Math.Max(0, Math.Min(selectedIndex, tokens.Count - 1));
+
+                // 删除的是最后一个时，清理前一个 token 的 Separator
+                if (selectedIndex == tokens.Count - 1)
+                {
+                    var last = tokens[selectedIndex];
+                    if (!string.IsNullOrEmpty(last.Separator))
+                        tokens[selectedIndex] = new GroupToken(last.Label, string.Empty);
+                }
+                // 删除的是中间字段时，确保当前 token 有分隔符连接下一个
+                else if (selectedIndex < tokens.Count)
+                {
+                    var cur = tokens[selectedIndex];
+                    if (string.IsNullOrEmpty(cur.Separator))
+                        tokens[selectedIndex] = new GroupToken(cur.Label, "-");
+                }
             }
             else
             {
                 selectedIndex = 0;
             }
-            
-            selectedCaretOffset = float.NaN;
 
+            selectedCaretOffset = float.NaN;
             RaiseChanged();
             Invalidate();
         }
