@@ -18,7 +18,7 @@ namespace VideoRename
 
         private static readonly string[] FieldLabels =
         {
-            "扩展名", "清晰度 P", "清晰度等级", "大小", "时长", "年月日"
+            "扩展名", "清晰度P", "清晰度等级", "大小", "时长", "年月日"
         };
 
         public TemplateEditor()

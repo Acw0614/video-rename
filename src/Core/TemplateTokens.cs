@@ -53,7 +53,7 @@ namespace VideoRename
             return template
                 .Replace("{ext}", "扩展名")
                 .Replace("{size}", "大小")
-                .Replace("{resolutionP}", "清晰度 P")
+                .Replace("{resolutionP}", "清晰度P")
                 .Replace("{resolution}", "清晰度等级")
                 .Replace("{duration}", "时长")
                 .Replace("{date}", "年月日");

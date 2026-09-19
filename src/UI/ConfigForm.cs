@@ -106,7 +106,7 @@ namespace VideoRename
             // Row 2: Tip
             var lblTip = new Label 
             { 
-            Text = "常用模板：" + TemplateTokens.ToDisplay(TemplateTokens.DEFAULT_TEMPLATE) + "；扩展名 大小 清晰度 P 清晰度等级 时长 年月日",
+            Text = "常用模板：" + TemplateTokens.ToDisplay(TemplateTokens.DEFAULT_TEMPLATE) + "；扩展名 大小 清晰度P 清晰度等级 时长 年月日",
                 AutoSize = false,
                 Dock = DockStyle.Fill,
                 Font = new Font("Microsoft YaHei UI", 8.5f), 
