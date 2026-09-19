@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 
@@ -20,7 +20,7 @@ namespace VideoRename
                     {
                         string ext = Path.GetExtension(f).ToLower();
                         if (Media.VIDEO_EXT.Contains(ext)) videos.Add(f);
-                        else if (Media.IMAGE_EXT.Contains(ext)) images.Add(f);
+                        // 不自动拾取文件夹内的图片，只使用显式传入的图片参数
                     }
                 }
                 else
@@ -31,7 +31,11 @@ namespace VideoRename
                 }
             }
 
-            if (videos.Count == 0) return 2;
+            if (videos.Count == 0)
+            {
+                Logger.Info("静默处理：未发现视频文件");
+                return 2;
+            }
 
             string cover = null;
             if (images.Count > 0)
@@ -39,23 +43,16 @@ namespace VideoRename
             else if (config.CoverImage.Length > 0 && File.Exists(config.CoverImage))
                 cover = config.CoverImage;
 
+            Logger.Info($"静默处理：视频 {videos.Count} 个，图片 {images.Count} 个，封面={cover ?? "无"}，模板={config.NameTemplate}");
+
             int ok = 0, fail = 0;
             for (int i = 0; i < videos.Count; i++)
             {
-                string v = videos[i];
-                if (cover != null)
-                {
-                    if (!Media.SetCover(v, cover)) { fail++; continue; }
-                }
-                string skip;
-                string newName = Media.BuildNewName(v, config.NameTemplate, out skip);
-                if (newName == null) { fail++; continue; }
-
-                string newPath = Path.Combine(Path.GetDirectoryName(v), newName);
-                if (newPath == v || File.Exists(newPath)) { fail++; continue; }
-
-                try { File.Move(v, newPath); ok++; } catch { fail++; }
+                RenameResult result = RenameService.ProcessFile(videos[i], config.NameTemplate, cover);
+                if (result.ok) ok++;
+                else fail++;
             }
+            Logger.Info($"静默处理完成：成功 {ok}，失败 {fail}");
             return ok > 0 ? 0 : 1;
         }
     }

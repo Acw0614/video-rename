@@ -263,7 +263,11 @@ namespace VideoRename
         private string MetaText(VideoItem item)
         {
             if (item.isImage) { return "图片封面"; }
-            try { return FormatSizeA(new FileInfo(item.path).Length); }
+            try
+            {
+                if (!File.Exists(item.path)) return "";
+                return FormatSizeA(new FileInfo(item.path).Length);
+            }
             catch { return ""; }
         }
 

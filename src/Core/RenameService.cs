@@ -1,0 +1,62 @@
+using System.IO;
+
+namespace VideoRename
+{
+    public static class RenameService
+    {
+        public static RenameResult ProcessFile(string videoPath, string template, string coverPath = null)
+        {
+            if (string.IsNullOrWhiteSpace(videoPath))
+            {
+                Logger.Warn("重命名失败：视频路径为空");
+                return new RenameResult { ok = false, msg = "视频路径为空" };
+            }
+
+            Logger.Info($"开始重命名：{Path.GetFileName(videoPath)} 模板={template} 封面={coverPath ?? "无"}");
+
+            if (coverPath != null && !Media.SetCover(videoPath, coverPath))
+            {
+                Logger.Warn($"封面替换失败：{Path.GetFileName(videoPath)} -> {ErrorMessages.Friendly(Media.LastError)}");
+                return new RenameResult { ok = false, msg = "封面替换失败: " + ErrorMessages.Friendly(Media.LastError) };
+            }
+
+            string newName = Media.BuildNewName(videoPath, template, out string skipMsg);
+            if (string.IsNullOrWhiteSpace(newName))
+            {
+                Logger.Warn($"重命名跳过：{Path.GetFileName(videoPath)} -> {skipMsg ?? "无法生成文件名"}");
+                return new RenameResult { ok = false, msg = skipMsg ?? "无法生成文件名" };
+            }
+
+            Logger.Info($"生成新名称：{Path.GetFileName(videoPath)} -> {newName}");
+
+            string directory = Path.GetDirectoryName(videoPath);
+            string newPath = Path.Combine(directory, newName);
+            if (newPath == videoPath)
+            {
+                Logger.Info($"文件名未变化，跳过：{videoPath}");
+                return new RenameResult { ok = false, msg = "文件名未变化" };
+            }
+            if (File.Exists(newPath))
+            {
+                Logger.Warn($"重命名失败：目标文件已存在 -> {newPath}");
+                return new RenameResult { ok = false, msg = "目标文件已存在" };
+            }
+
+            try
+            {
+                if (!FileOperations.ReplaceWithRetry(videoPath, newPath, attempts: 3, delayMs: 200))
+                {
+                    Logger.Error($"重命名失败：{videoPath} -> {ErrorMessages.Friendly(FileOperations.LastError)}");
+                    return new RenameResult { ok = false, msg = "重命名失败: " + ErrorMessages.Friendly(FileOperations.LastError) };
+                }
+                Logger.Info($"重命名成功：{videoPath} -> {newPath}");
+                return new RenameResult { ok = true, newPath = newPath };
+            }
+            catch
+            {
+                Logger.Error($"重命名异常：{videoPath} -> {ErrorMessages.Friendly(FileOperations.LastError)}");
+                return new RenameResult { ok = false, msg = "重命名失败: " + ErrorMessages.Friendly(FileOperations.LastError) };
+            }
+        }
+    }
+}

@@ -713,7 +713,7 @@ namespace VideoRename
                 {
                 }
             }
-            ThreadPool.QueueUserWorkItem(delegate
+            _ = Task.Run(() =>
             {
                 if (!thumbBusy.TryAdd(tmp, 0))
                 {
@@ -721,11 +721,17 @@ namespace VideoRename
                 }
                 try
                 {
+                    string videoPath = item.path;
+                    if (!File.Exists(videoPath))
+                    {
+                        Logger.Warn($"缩略图跳过：源文件不存在 -> {videoPath}");
+                        return;
+                    }
                     string text3 = FindTool("ffprobe.exe");
-                    int num = ((text3 != null) ? Media.FindCoverStreamIndex(text3, item.path) : (-1));
+                    int num = ((text3 != null) ? Media.FindCoverStreamIndex(text3, videoPath) : (-1));
                     string arguments = (num < 0)
-                        ? $"-y -ss 0.8 -i \"{item.path}\" -frames:v 1 -vf \"scale=240:-2\" -q:v 5 \"{tmp}\""
-                        : $"-y -i \"{item.path}\" -map 0:{num} -frames:v 1 -vf \"scale=240:-2\" -q:v 5 \"{tmp}\"";
+                        ? $"-y -ss 0.8 -i \"{videoPath}\" -frames:v 1 -vf \"scale=240:-2\" -q:v 5 \"{tmp}\""
+                        : $"-y -i \"{videoPath}\" -map 0:{num} -frames:v 1 -vf \"scale=240:-2\" -q:v 5 \"{tmp}\"";
                     MediaProcessRunner.Run(
                         ffmpeg,
                         arguments,
@@ -735,14 +741,10 @@ namespace VideoRename
                     if (File.Exists(tmp))
                     {
                         Image img = Image.FromFile(tmp);
-                        if (card.IsHandleCreated)
+                        if (!UiThread.InvokeAsync(card, delegate
                         {
-                            card.BeginInvoke((Action)delegate
-                            {
-                                card.SetThumb(img);
-                            });
-                        }
-                        else
+                            card.SetThumb(img);
+                        }))
                         {
                             card.SetThumb(img);
                         }
@@ -750,6 +752,7 @@ namespace VideoRename
                 }
                 catch
                 {
+                    Logger.Warn($"缩略图生成失败：{item.path}");
                 }
                 finally
                 {
@@ -935,10 +938,15 @@ namespace VideoRename
                 where it.isImage
                 select it.path).ToList();
             bool coverMode = images.Count > 0;
+            if (!coverMode && config.CoverImage.Length > 0 && File.Exists(config.CoverImage))
+            {
+                coverMode = true;
+                images.Add(config.CoverImage);
+            }
             SaveConfig();
             SetRunButtonState(running: true);
             SetStatus(coverMode ? "正在替换封面并重命名…" : "正在重命名…", Theme.Text);
-            Thread thread = new Thread((ThreadStart)delegate
+            _ = Task.Run(() =>
             {
                 int num = 0;
                 int num2 = 0;
@@ -955,7 +963,7 @@ namespace VideoRename
                             num2++;
                             continue;
                         }
-                        if (!Media.SetCover(v.path, text2))
+                        if (!CoverService.SetCover(v.path, text2))
                         {
                             UpdateStatus(v, "封面替换失败，跳过重命名", Theme.Err);
                             num2++;
@@ -974,7 +982,7 @@ namespace VideoRename
                         bool withCover = coverMode;
                         try
                         {
-                            BeginInvoke((Action)delegate
+                            UiThread.InvokeAsync(this, delegate
                             {
                                 foreach (CardControl card in cards)
                                 {
@@ -1002,8 +1010,6 @@ namespace VideoRename
                 SetRunButtonState(running: false);
                 SetStatus($"完成：成功 {num}，失败 {num2}", (num2 == 0) ? Theme.Ok : Theme.Err);
             });
-            thread.IsBackground = true;
-            thread.Start();
         }
 
         private void RestoreAllCovers()
@@ -1025,7 +1031,7 @@ namespace VideoRename
             SetRunButtonState(running: true);
             SetStatus("正在删除所有视频封面…", Theme.Text);
 
-            Thread thread = new Thread((ThreadStart)delegate
+            _ = Task.Run(() =>
             {
                 int ok = 0, fail = 0;
                 for (int i = 0; i < videos.Count; i++)
@@ -1043,7 +1049,7 @@ namespace VideoRename
                             continue;
                         }
 
-                    bool success = Media.SetCover(v.path, tmpFrame);
+                    bool success = CoverService.SetCover(v.path, tmpFrame);
 
                         try { File.Delete(tmpFrame); } catch { }
 
@@ -1051,7 +1057,7 @@ namespace VideoRename
                         {
                             ok++;
                             UpdateStatus(v, "首帧封面已设置", Theme.Ok);
-                            BeginInvoke((Action)delegate
+                            UiThread.InvokeAsync(this, delegate
                             {
                                 foreach (CardControl card in cards)
                                 {
@@ -1077,8 +1083,6 @@ namespace VideoRename
                 SetRunButtonState(running: false);
                 SetStatus($"完成：成功 {ok}，失败 {fail}", (fail == 0) ? Theme.Ok : Theme.Err);
             });
-            thread.IsBackground = true;
-            thread.Start();
         }
 
         public void RestoreSingleCover(VideoItem v, CardControl card)
@@ -1090,7 +1094,7 @@ namespace VideoRename
                 return;
             }
 
-            Thread thread = new Thread((ThreadStart)delegate
+            _ = Task.Run(() =>
             {
                 try
                 {
@@ -1125,7 +1129,7 @@ namespace VideoRename
                         File.Delete(v.path);
                         File.Move(tmp, v.path);
                         UpdateStatus(v, "原始封面已恢复", Theme.Ok);
-                        BeginInvoke((Action)delegate
+                        UiThread.InvokeAsync(this, delegate
                         {
                             StartThumb(v, card, force: true);
                         });
@@ -1140,15 +1144,13 @@ namespace VideoRename
                     UpdateStatus(v, "恢复失败: " + ex.Message, Theme.Err);
                 }
             });
-            thread.IsBackground = true;
-            thread.Start();
         }
 
         private void UpdateStatus(VideoItem v, string msg, Color c)
         {
             try
             {
-                BeginInvoke((Action)delegate
+                UiThread.InvokeAsync(this, delegate
                 {
                     v.status = msg;
                     v.statusColor = c;
@@ -1170,7 +1172,7 @@ namespace VideoRename
         {
             try
             {
-                BeginInvoke((Action)delegate
+                UiThread.InvokeAsync(this, delegate
                 {
                     btnRun.Enabled = !running;
                     btnRun.Text = (running ? "处理中..." : text);
@@ -1214,7 +1216,7 @@ namespace VideoRename
 
             SetRunButtonState(running: true);
             SetStatus($"正在从「{v.name}」提取帧…", Theme.Text);
-            Thread thread = new Thread((ThreadStart)delegate
+            _ = Task.Run(() =>
             {
                 string text2 = null;
                 string err = null;
@@ -1245,7 +1247,7 @@ namespace VideoRename
                     bool flag = false;
                     try
                     {
-                        flag = Media.SetCover(v.path, text2);
+                        flag = CoverService.SetCover(v.path, text2);
                     }
                     finally
                     {
@@ -1264,7 +1266,7 @@ namespace VideoRename
                         SetStatus("帧封面已更新", Theme.Ok);
                         try
                         {
-                            BeginInvoke((Action)delegate
+                            UiThread.InvokeAsync(this, delegate
                             {
                                 foreach (CardControl card in cards)
                                 {
@@ -1285,8 +1287,6 @@ namespace VideoRename
                     SetStatus("帧封面写入失败: " + Media.LastError, Theme.Err);
                 }
             });
-            thread.IsBackground = true;
-            thread.Start();
         }
 
         private string ExtractFrame(string video, double sec, out string err)
@@ -1350,42 +1350,13 @@ namespace VideoRename
 
         private RenameResult RenameOne(string file)
         {
-            RenameResult renameResult = new RenameResult();
-            try
+            RenameResult serviceResult = RenameService.ProcessFile(file, tplBox.Template);
+            return new RenameResult
             {
-                string template = tplBox.Template;
-                string text = Media.BuildNewName(file, template, out var skipMsg);
-                if (text == null)
-                {
-                    renameResult.ok = false;
-                    renameResult.msg = skipMsg;
-                    return renameResult;
-                }
-                string text2 = Path.Combine(Path.GetDirectoryName(file), text);
-                if (text2 == file)
-                {
-                    renameResult.ok = false;
-                    renameResult.msg = "名称未变化";
-                    return renameResult;
-                }
-                if (File.Exists(text2))
-                {
-                    renameResult.ok = false;
-                    renameResult.msg = "目标已存在，跳过";
-                    return renameResult;
-                }
-                File.Move(file, text2);
-                renameResult.ok = true;
-                renameResult.msg = $"→ {text}";
-                renameResult.newPath = text2;
-                return renameResult;
-            }
-            catch (Exception ex)
-            {
-                renameResult.ok = false;
-                renameResult.msg = $"失败: {ex.Message}";
-                return renameResult;
-            }
+                ok = serviceResult.ok,
+                newPath = serviceResult.newPath,
+                msg = serviceResult.ok ? "→ 已重命名" : serviceResult.msg
+            };
         }
 
         private bool ContextMenuInstalled()

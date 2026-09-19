@@ -48,14 +48,14 @@ namespace VideoRename
                     {
                         try
                         {
-            Run("reg.exe", $"add \"{key}\" /ve /d \"淮·视频重命名\" /f", timeoutMs: 5000);
-            Run("reg.exe", $"add \"{key}\" /v IsLegacyMenu /t REG_DWORD /d 1 /f", timeoutMs: 5000);
-                        if (File.Exists(icon))
-                        {
-                            Run("reg.exe", $"add \"{key}\" /v Icon /d \"{icon}\" /f", timeoutMs: 5000);
-                        }
-                        string cmd = BuildContextMenuCommand(key, executablePath).Replace("\"", "\\\"");
-                        Run("reg.exe", $"add \"{key}\\command\" /ve /d \"{cmd}\" /f", timeoutMs: 5000);
+                            Run("reg.exe", $"add \"{key}\" /ve /d \"淮·视频重命名\" /f", timeoutMs: 5000);
+                            Run("reg.exe", $"add \"{key}\" /v IsLegacyMenu /t REG_DWORD /d 1 /f", timeoutMs: 5000);
+                            if (File.Exists(icon))
+                            {
+                                Run("reg.exe", $"add \"{key}\" /v Icon /d \"{icon}\" /f", timeoutMs: 5000);
+                            }
+                            string cmd = BuildContextMenuCommand(key, executablePath).Replace("\"", "\\\"");
+                            Run("reg.exe", $"add \"{key}\\command\" /ve /d \"{cmd}\" /f", timeoutMs: 5000);
                         }
                         catch (Exception) { }
                     }
@@ -73,6 +73,7 @@ namespace VideoRename
             {
                 MessageBox.Show($"右键菜单设置失败: {ex.Message}", "错误", MessageBoxButtons.OK, MessageBoxIcon.Hand);
             }
+            if (install) Logger.Info($"右键菜单命令刷新到：{executablePath}");
         }
 
         public static string BuildContextMenuCommand(string key, string executablePath)

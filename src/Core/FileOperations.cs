@@ -30,13 +30,14 @@ namespace VideoRename
             {
                 if (attempt > 0) Thread.Sleep(delayMs);
 
-                try
-                {
+             try
+             {
+                 if (File.Exists(destination))
                     File.SetAttributes(destination, FileAttributes.Normal);
-                    File.Move(source, destination, overwrite: true);
-                    LastError = null;
-                    return true;
-                }
+                File.Move(source, destination, overwrite: true);
+                 LastError = null;
+                 return true;
+             }
                 catch (Exception ex)
                 {
                     lastEx = ex;

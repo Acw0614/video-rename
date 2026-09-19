@@ -113,6 +113,10 @@ namespace VideoRename
                     {
                         canceled = cancellationToken.IsCancellationRequested;
                         timedOut = !canceled;
+                        if (timedOut)
+                            Logger.Warn($"媒体处理进程超时：{Path.GetFileName(fileName)}");
+                        else
+                            Logger.Info($"媒体处理进程已取消：{Path.GetFileName(fileName)}");
                         KillProcessTree(process);
                         await WaitForExitAfterKillAsync(process).ConfigureAwait(false);
                     }
@@ -120,6 +124,8 @@ namespace VideoRename
 
                 byte[] standardOutput = await standardOutputTask.ConfigureAwait(false);
                 string standardError = await standardErrorTask.ConfigureAwait(false);
+                if (!timedOut && !canceled && process.ExitCode != 0)
+                    Logger.Warn($"媒体处理进程退出码异常：{Path.GetFileName(fileName)} code={process.ExitCode} stderr={standardError}");
                 return new MediaProcessResult(
                     process.ExitCode,
                     timedOut,

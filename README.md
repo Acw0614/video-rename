@@ -1,14 +1,15 @@
-﻿# Video Rename Tool
+# Video Rename Tool
 
 视频文件批量重命名工具 - Windows 桌面应用
 
 ## 功能特性
 
-- **智能命名模板**：支持 \{name}\, \{ext}\, \{size}\, \{resolution}\, \{duration}\ 等变量
-- **自定义字段**：用户可自由组合命名格式
-- **预览图选择**：支持从视频中精确选择封面帧
+- **智能命名模板**：支持大小、清晰度P、清晰度等级、时长、年月日等字段
+- **自定义字段**：用户可通过菜单选择字段插入命名栏，支持拖拽排序
+- **预览图选择**：支持从视频中精确选择封面帧，拖动滑轨实时预览
 - **批量处理**：一次性重命名多个视频文件
 - **主题切换**：支持日间/夜间模式
+- **右键菜单**：可将视频重命名加入文件夹右键菜单，批量处理
 
 ## 系统要求
 
@@ -23,7 +24,7 @@
 解压即用，无需安装 .NET 运行时。
 
 - **大小**: 约 70 MB
-- **运行**: 解压后双击 \VideoRename.exe\
+- **运行**: 解压后双击 VideoRename.exe
 
 ## 构建指南
 
@@ -34,7 +35,7 @@
 
 ### 编译步骤
 
-``` powershell
+```powershell
 # 克隆仓库
 git clone https://github.com/Acw0614/video-rename.git
 cd video-rename-dev
@@ -43,21 +44,15 @@ cd video-rename-dev
 dotnet restore
 
 # 编译项目
-dotnet build --configuration Release
+dotnet build --configuration Debug
 
 # 运行测试
 dotnet test
 ```
 
-### 发布（依赖运行时）
-
-``` powershell
-dotnet publish --configuration Release --output ./publish
-```
-
 ### 便携包（自包含，无需安装 .NET 运行时）
 
-``` powershell
+```powershell
 # 生成自包含的便携包（win-x64）
 dotnet publish --configuration Release --runtime win-x64 --self-contained true --output ./publish-portable
 
@@ -76,47 +71,51 @@ Compress-Archive -Path ./publish-portable/* -DestinationPath VideoRename-Portabl
 video-rename-dev/
 ├── src/                      # 源代码
 │   ├── Core/                 # 核心逻辑
-│   │   ├── AppBootstrap.cs   # 应用启动
 │   │   ├── Config.cs         # 配置管理
-│   │   ├── TemplateTokens.cs # 命名模板变量
-│   │   └── ...
+│   │   ├── Media.cs           # 媒体处理（封面、缩略图）
+│   │   ├── MediaMetadata.cs   # ffprobe 元数据读取
+│   │   ├── MediaNaming.cs     # 命名模板引擎
+│   │   ├── RenameService.cs  # 重命名服务
+│   │   ├── CoverService.cs    # 封面服务
+│   │   ├── SilentRunner.cs    # 右键静默处理
+│   │   ├── ContextMenus.cs    # 右键菜单注册
+│   │   ├── TemplateTokens.cs  # 命名模板变量
+│   │   ├── FileOperations.cs  # 文件操作
+│   │   └── Logging/Logger.cs  # 日志
 │   ├── UI/                   # 用户界面
-│   │   ├── MainForm.cs       # 主窗口
-│   │   ├── FramePickForm.cs  # 选帧封面
+│   │   ├── MainForm.cs        # 主窗口
+│   │   ├── FramePickForm.cs   # 选帧封面
+│   │   ├── TemplateEditor.cs  # 模板编辑器
+│   │   ├── ConfigForm.cs      # 设置页面
 │   │   └── ...
-│   └── Properties/           # 程序集属性
+│   └── Properties/            # 程序集属性
 ├── tests/                    # 测试项目
-├── README.md                 # 项目说明
-└── VideoRename.sln           # 解决方案文件
+├── README.md
+└── VideoRename.sln
 ```
 
 ## 使用说明
 
-### 命名模板变量
+### 命名字段
 
-| 变量 | 说明 | 示例 |
+| 字段 | 说明 | 示例 |
 |------|------|------|
-| \{name}\ | 原文件名 | \我的视频\ |
-| \{ext}\ | 文件扩展名 | \.mp4\ |
-| \{size}\ | 文件大小 | \1.1GB\ |
-| \{resolution}\ | 分辨率/清晰度 | \1080p\, \QHD\ |
-| \{duration}\ | 视频时长 | \5m12s\ |
+| 大小 | 文件大小 | 1.1GB |
+| 清晰度P | 清晰度P | 1080p、1440p |
+| 清晰度等级 | 清晰度等级 | FHD、QHD、4K |
+| 时长 | 视频时长 | 5m12s |
+| 年月日 | 当前日期 | 20260913 |
 
 ### 默认模板
 
-\{size}-{resolution}-{duration}\ → \1.1GB-1080p-5m12s\
+大小-清晰度P-时长 → 原名【1.1GB-1440p-5m12s】.mp4
 
-## 开发说明
+不含原名字段时，生成的内容会以【】附加到原文件名后。
 
 ### 键盘快捷键（选帧封面）
 
-- \←\ / \→\：±5 秒
-- \↑\ / \↓\：±0.1 秒
-- 焦点在时间输入框内时，方向键用于调整当前字段值
-
-### 实时预览
-
-拖动滑轨时会生成实时预览（15fps，320px 宽度），停止拖动后生成高质量预览。
+- 焦点在时间框外：←/→ ±5秒，↑/↓ ±0.1秒
+- 焦点在时间框内：方向键调整当前字段值
 
 ## License
 

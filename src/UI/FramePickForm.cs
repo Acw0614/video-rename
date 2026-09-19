@@ -462,7 +462,7 @@ public void StopPreview()
                 }
                 previewCache.Clear();
             }
-            try { picPreview?.BeginInvoke((Action)(() => { picPreview.Image?.Dispose(); picPreview.Image = null; })); } catch { }
+            UiThread.InvokeAsync(picPreview, () => { picPreview.Image?.Dispose(); picPreview.Image = null; });
         }
 
         public void ApplyTheme()
@@ -540,7 +540,7 @@ if (c is Label l) l.ForeColor = (l.ForeColor == Theme.Dim) ? Theme.Dim : Theme.T
           }
           if (nearest != null)
           {
-              picPreview.BeginInvoke((Action)(() => {
+              UiThread.InvokeAsync(picPreview, () => {
                   try
                   {
                       var old = picPreview.Image;
@@ -548,7 +548,7 @@ if (c is Label l) l.ForeColor = (l.ForeColor == Theme.Dim) ? Theme.Dim : Theme.T
                       old?.Dispose();
                   }
                  catch { }
-             }));
+             });
          }
          else if (_lastPreviewBytes != null && _lastPreviewBytes.Length > 0)
          {
@@ -559,7 +559,7 @@ if (c is Label l) l.ForeColor = (l.ForeColor == Theme.Dim) ? Theme.Dim : Theme.T
                  {
                      using (var img = Image.FromStream(ms, false, false))
                      {
-                         picPreview.BeginInvoke((Action)(() => {
+                         UiThread.InvokeAsync(picPreview, () => {
                              try
                              {
                                  var old = picPreview.Image;
@@ -567,7 +567,7 @@ if (c is Label l) l.ForeColor = (l.ForeColor == Theme.Dim) ? Theme.Dim : Theme.T
                                  old?.Dispose();
                              }
                              catch { }
-                         }));
+                         });
                      }
                  }
              }
@@ -772,10 +772,10 @@ private async Task PreviewFrameAsync(
         {
             if (picPreview == null || !picPreview.IsHandleCreated) return;
             if (requestId != _previewRequestId) return;
-            picPreview.BeginInvoke((Action)(() => {
+            UiThread.InvokeAsync(picPreview, () => {
                 picPreview.Image?.Dispose();
                 picPreview.Image = new Bitmap(image);
-            }));
+            });
         }
 
         public async Task<byte[]> ExtractHighQualityFrameAsync(double sec)

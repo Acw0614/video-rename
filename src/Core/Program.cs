@@ -34,6 +34,7 @@ namespace VideoRename
             bool autorun = Environment.GetEnvironmentVariable("VR_AUTORUN") == "1";
             if (load.Count > 0 && !autorun)
             {
+                Logger.Info($"进入静默处理：{string.Join(" ", load)}");
                 return SilentRunner.Process(load);
             }
 
@@ -61,7 +62,15 @@ namespace VideoRename
                 BringExistingInstanceToFront();
                 return 0;
             }
-            try { Media.CleanStaleTempFiles(AppDomain.CurrentDomain.BaseDirectory); } catch { }
+            try
+            {
+                Media.CleanStaleTempFiles(AppDomain.CurrentDomain.BaseDirectory);
+                Media.CleanStaleTempFiles(Path.GetTempPath());
+            }
+            catch
+            {
+                Logger.Warn("启动清理临时文件失败");
+            }
             try
             {
                 Application.Run(new MainForm(load));

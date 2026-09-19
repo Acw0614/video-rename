@@ -48,7 +48,10 @@ namespace VideoRename
 
                 File.WriteAllText(configPath, JsonSerializer.Serialize(this));
             }
-            catch { }
+            catch (Exception ex)
+            {
+                Logger.Warn($"配置保存失败：{configPath} -> {ex.Message}");
+            }
         }
 
         private static AppConfig TryLoad(string configPath)
@@ -74,6 +77,7 @@ namespace VideoRename
             }
             catch
             {
+                Logger.Warn($"配置读取失败：{configPath}");
                 return null;
             }
         }
