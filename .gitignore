@@ -57,6 +57,8 @@ tests/**/bin/
 tests/**/obj/
 
 
-# Portable packages
+# Portable packages and build outputs
+publish-portable/
 artifacts/*.zip
 artifacts/*.sha256
+
