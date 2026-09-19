@@ -6,6 +6,8 @@ x86/
 [Ww][Ii][Nn]32/
 [Bb]in/
 [Oo]bj/
+**/bin/
+**/obj/
 *.pdb
 *.exe
 *.dll
@@ -47,5 +49,14 @@ debug_preview.log
 config.json
 AGENTS.md
 
-# Release packages and local artifacts
-artifacts/
+# Release packages and local artifacts (keep packages, ignore build cache)
+artifacts/packages/*.zip
+artifacts/packages/*.sha256
+# Test projects
+tests/**/bin/
+tests/**/obj/
+
+
+# Portable packages
+artifacts/*.zip
+artifacts/*.sha256
