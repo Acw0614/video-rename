@@ -386,12 +386,31 @@ public static int FindCoverStreamIndex(string ffprobe, string file)
                 LastError = null;
                 return true;
             }
-            catch (Exception ex) { LastError = "异常: " + ex.Message; return false; }
+            catch (Exception ex) { TryDeleteFile(tmp); LastError = "异常: " + ex.Message; return false; }
+            finally
+            {
+                // Best-effort cleanup of temp file on all exit paths
+                TryDeleteFile(tmp);
+            }
         }
 
         private static void TryDeleteFile(string path)
         {
             try { if (File.Exists(path)) File.Delete(path); } catch { }
+        }
+
+        // Clean up stale vc_tmp_*.mp4 files left by previous failed runs in a directory
+        public static void CleanStaleTempFiles(string directory)
+        {
+            try
+            {
+                if (!Directory.Exists(directory)) return;
+                foreach (var f in Directory.EnumerateFiles(directory, "vc_tmp_*.mp4"))
+                {
+                    TryDeleteFile(f);
+                }
+            }
+            catch { }
         }
 
         public static string BuildNewName(string file, string template, out string skipMsg)

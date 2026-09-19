@@ -1211,48 +1211,29 @@ namespace VideoRename
             }
             double sec = framePickForm.Seconds;
 
-            // Fast path: use preview frame bytes directly (no extra ffmpeg)
-            if (framePickForm.PickedFrameBytes != null && framePickForm.PickedFrameBytes.Length > 0)
-            {
-                Thread.Sleep(150); // brief buffer for preview ffmpeg process exit
-                string tmpLow = SaveTempJpeg(framePickForm.PickedFrameBytes);
-                bool ok = Media.SetCover(v.path, tmpLow);
-                try { File.Delete(tmpLow); } catch { }
-                if (ok)
-                {
-                    UpdateStatus(v, "帧封面已更新(预览质量)", Theme.Ok);
-                    SetRunButtonState(running: false);
-                    SetStatus("帧封面已更新", Theme.Ok);
-                    
-                    // Background: extract high-quality frame and replace cover silently
-                    _ = Task.Run(async () => {
-                        try {
-                            byte[] hi = await framePickForm.ExtractHighQualityFrameAsync(sec);
-                            if (hi != null && hi.Length > 0) {
-                                string tmpHi = SaveTempJpeg(hi);
-                                Media.SetCover(v.path, tmpHi);
-                                try { File.Delete(tmpHi); } catch { }
-                                BeginInvoke(() => {
-                                    foreach (var card in cards)
-                                        if (card.Item == v) { StartThumb(v, card, force: true); break; }
-                                });
-                            }
-                        } catch { /* silent fallback */ }
-                    });
-                    return;
-                }
-                // Fast path failed: show error with Media.LastError (contains full exception detail)
-                SetRunButtonState(running: false);
-                SetStatus("帧封面写入失败: " + Media.LastError, Theme.Err);
-                return;
-            }
-
-            // Fallback: old path with ExtractFrame (should rarely happen)
             SetRunButtonState(running: true);
             SetStatus($"正在从「{v.name}」提取帧…", Theme.Text);
             Thread thread = new Thread((ThreadStart)delegate
             {
-                string text2 = ExtractFrame(v.path, sec, out var err);
+                string text2 = null;
+                string err = null;
+                // Extract high-quality frame matching what the user saw in preview
+                try
+                {
+                    byte[] hi = framePickForm.ExtractHighQualityFrameAsync(sec).GetAwaiter().GetResult();
+                    if (hi != null && hi.Length > 0)
+                    {
+                        text2 = SaveTempJpeg(hi);
+                    }
+                    else
+                    {
+                        err = "提取高质量帧失败";
+                    }
+                }
+                catch (Exception ex)
+                {
+                    err = ex.Message;
+                }
                 if (text2 == null)
                 {
                     SetRunButtonState(running: false);
@@ -1471,4 +1452,3 @@ namespace VideoRename
         }
     }
 }
-

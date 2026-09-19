@@ -61,6 +61,8 @@ namespace VideoRename
                 BringExistingInstanceToFront();
                 return 0;
             }
+            // Clean up stale vc_tmp_*.mp4 files left by previous failed runs in the app directory
+            try { Media.CleanStaleTempFiles(AppDomain.CurrentDomain.BaseDirectory); } catch { }
             try
             {
                 Application.Run(new MainForm(load));

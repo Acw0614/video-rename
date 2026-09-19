@@ -73,6 +73,9 @@ namespace VideoRename
             if (string.IsNullOrWhiteSpace(label))
                 return;
 
+            // Remove existing field with the same label before adding
+            RemoveExisting(label);
+
             string display = TemplateTokens.InsertField(Display, label);
             SetDisplay(display);
 
@@ -87,6 +90,11 @@ namespace VideoRename
         {
             if (string.IsNullOrWhiteSpace(label))
                 return;
+
+            // Remove existing field with the same label before inserting
+            int removedAt = RemoveExisting(label);
+            if (removedAt >= 0 && removedAt < position)
+                position--;
 
             position = Math.Max(0, Math.Min(position, tokens.Count));
             if (position > 0 && string.IsNullOrEmpty(tokens[position - 1].Separator))
@@ -431,6 +439,29 @@ namespace VideoRename
         private void RaiseChanged()
         {
             Changed?.Invoke(this, EventArgs.Empty);
+        }
+
+        // Remove the first existing token with the same label; returns its index or -1
+        private int RemoveExisting(string label)
+        {
+            for (int i = 0; i < tokens.Count; i++)
+            {
+                if (tokens[i].Label == label)
+                {
+                    tokens.RemoveAt(i);
+                    // If we removed the last token, clear the new last token's separator
+                    if (tokens.Count > 0 && i >= tokens.Count)
+                    {
+                        var last = tokens[tokens.Count - 1];
+                        if (!string.IsNullOrEmpty(last.Separator))
+                        {
+                            tokens[tokens.Count - 1] = new GroupToken(last.Label, string.Empty);
+                        }
+                    }
+                    return i;
+                }
+            }
+            return -1;
         }
 
         private struct GroupToken

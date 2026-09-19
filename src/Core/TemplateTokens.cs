@@ -13,7 +13,7 @@ namespace VideoRename
         {
             ("扩展名", "{ext}"),
             ("大小", "{size}"),
-            ("清晰度 P", "{resolutionP}"),
+            ("清晰度P", "{resolutionP}"),
             ("清晰度等级", "{resolution}"),
             ("时长", "{duration}"),
             ("年月日", "{date}")
