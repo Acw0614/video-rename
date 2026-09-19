@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
@@ -317,7 +318,7 @@ namespace VideoRename
             {
                 bool matched = false;
 
-                foreach (string field in FieldLabels)
+                foreach (string field in FieldLabels.OrderByDescending(f => f.Length))
                 {
                     if (display.AsSpan(cursor).StartsWith(field))
                     {

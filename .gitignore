@@ -45,6 +45,7 @@ debug_preview.log
 
 # Config
 config.json
+AGENTS.md
 
 # Release packages and local artifacts
 artifacts/

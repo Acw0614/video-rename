@@ -23,7 +23,7 @@ namespace VideoRename.Tests
        }
 
        [Fact]
-       public void GetStreamMappingArgs_ExistingCover_ExcludesOldCover()
+        public void GetStreamMappingArgs_ExistingCover_ExcludesOldCover()
         {
             using (var tools = new TestTools())
             {
@@ -37,7 +37,7 @@ namespace VideoRename.Tests
        }
 
        [Fact]
-       public void GetStreamMappingArgs_AudioAndVideo_KeepsAudioAndAddsCover()
+        public void GetStreamMappingArgs_AudioAndVideo_KeepsAudioAndAddsCover()
         {
             using (var tools = new TestTools())
             {
@@ -65,7 +65,7 @@ namespace VideoRename.Tests
        }
 
        [Fact]
-       public void GetStreamMappingArgs_FfprobeFailure_ReturnsNull()
+        public void GetStreamMappingArgs_FfprobeFailure_ReturnsNull()
         {
             using (var tools = new TestTools())
             {
@@ -111,6 +111,22 @@ namespace VideoRename.Tests
             }
         }
 
+        [Fact]
+        public void BuildNewName_DefaultTemplate_KeepsOriginalNamePrefixAndResolvedMetadata()
+        {
+            using (var tools = new TestTools())
+            {
+                string video = tools.WriteVideo("clip.mp4", tools.StreamJson(StreamSpec.Video(0, "h264", 1280, 720)));
+                File.WriteAllText(video, new string('x', 1024));
+
+                string result = Media.BuildNewName(video, "{size}-{resolutionP}-{duration}", out string skipMsg);
+
+                Assert.StartsWith("clip", result);
+                Assert.EndsWith(".mp4", result);
+                Assert.Contains("1KB", result);
+                Assert.Null(skipMsg);
+            }
+        }
         [Fact]
         public void RestoreAllCovers_NoVideos_ReturnsZero()
         {
