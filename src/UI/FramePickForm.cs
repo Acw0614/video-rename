@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -778,6 +778,14 @@ private async Task PreviewFrameAsync(
             });
         }
 
+        internal static string BuildFrameExtractArgs(string videoPath, string secStr, int scaleWidth, int quality, bool singleThread = false)
+        {
+            string filter = scaleWidth > 0
+                ? $"scale={scaleWidth}:-2,format=yuvj420p"
+                : "format=yuvj420p";
+            string threads = singleThread ? " -threads 1" : "";
+            return $"-y -ss {secStr} -i \"{videoPath}\" -frames:v 1 -f image2pipe -vcodec mjpeg -pix_fmt yuvj420p -vf \"{filter}\"{threads} -q:v {quality} -";
+        }
         public async Task<byte[]> ExtractHighQualityFrameAsync(double sec)
         {
             string secStr = sec.ToString("0.###", CultureInfo.InvariantCulture);
