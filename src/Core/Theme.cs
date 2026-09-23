@@ -1,11 +1,10 @@
-using System.Drawing;
+﻿using System.Drawing;
 
 namespace VideoRename
 {
     public static class Theme
     {
         public static bool Dark = false;
-        public static Color Back = Color.FromArgb(245, 245, 245);
         public static Color BG = Color.FromArgb(245, 245, 245);
         public static Color Panel = Color.FromArgb(38, 38, 38);
         public static Color Border = Color.FromArgb(220, 220, 220);
@@ -22,7 +21,7 @@ namespace VideoRename
         public static void Toggle() { Dark = !Dark; if (Dark) ApplyDark(); else ApplyLight(); }
         public static void Apply() { if (Dark) ApplyDark(); else ApplyLight(); }
 
-        private static void ApplyLight() { Back = Color.FromArgb(245, 245, 245); BG = Back; Panel = Color.White; Border = Color.FromArgb(220, 220, 220); Text = Color.FromArgb(30, 30, 30); Title = Text; Dim = Color.FromArgb(120, 120, 120); Dimmer = Color.FromArgb(160, 160, 160); Drop = Color.FromArgb(235, 235, 235); }
-        private static void ApplyDark() { Back = Color.FromArgb(32, 32, 32); BG = Back; Panel = Color.FromArgb(42, 42, 42); Border = Color.FromArgb(60, 60, 60); Text = Color.FromArgb(230, 230, 230); Title = Text; Dim = Color.FromArgb(140, 140, 140); Dimmer = Color.FromArgb(100, 100, 100); Drop = Color.FromArgb(45, 45, 45); }
+        private static void ApplyLight() { BG = Color.FromArgb(245, 245, 245); Panel = Color.White; Border = Color.FromArgb(220, 220, 220); Text = Color.FromArgb(30, 30, 30); Title = Text; Dim = Color.FromArgb(120, 120, 120); Dimmer = Color.FromArgb(160, 160, 160); Drop = Color.FromArgb(235, 235, 235); }
+        private static void ApplyDark() { BG = Color.FromArgb(32, 32, 32); Panel = Color.FromArgb(42, 42, 42); Border = Color.FromArgb(60, 60, 60); Text = Color.FromArgb(230, 230, 230); Title = Text; Dim = Color.FromArgb(140, 140, 140); Dimmer = Color.FromArgb(100, 100, 100); Drop = Color.FromArgb(45, 45, 45); }
     }
 }

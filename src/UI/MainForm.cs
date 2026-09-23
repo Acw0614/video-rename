@@ -381,7 +381,7 @@ namespace VideoRename
                 {
                     var menu = new FieldMenu();
                     menu.OnFieldClicked += (s, args) => { tplBox.AddField(args.Label); menu.Close(); };
-                    menu.ShowBelow(btnReset, TemplateTokens.GetFieldLabels(), "扩展名");
+                    menu.ShowBelow(btnReset, TemplateTokens.GetFieldLabels());
                 }
                 catch (Exception ex)
                 {
@@ -668,7 +668,7 @@ namespace VideoRename
             {
                 try
                 {
-                    card.SetThumb(Image.FromFile(item.path));
+                    card.SetThumb(LoadImageFile(item.path));
                     return;
                 }
                 catch
@@ -689,9 +689,7 @@ namespace VideoRename
             catch
             {
             }
-            string text2 = item.path.Replace(':', '_').Replace('\\', '_').Replace('/', '_')
-                .Replace(' ', '_');
-            string tmp = Path.Combine(text, text2 + "-" + new FileInfo(item.path).Length + ".jpg");
+            string tmp = Path.Combine(text, ThumbHash(item.path, new FileInfo(item.path).Length) + ".jpg");
             if (force)
             {
                 try
@@ -706,7 +704,7 @@ namespace VideoRename
             {
                 try
                 {
-                    card.SetThumb(Image.FromFile(tmp));
+                    card.SetThumb(LoadImageFile(tmp));
                     return;
                 }
                 catch
@@ -727,20 +725,26 @@ namespace VideoRename
                         Logger.Warn($"缩略图跳过：源文件不存在 -> {videoPath}");
                         return;
                     }
+
                     string text3 = FindTool("ffprobe.exe");
                     int num = ((text3 != null) ? Media.FindCoverStreamIndex(text3, videoPath) : (-1));
-                    string arguments = (num < 0)
-                        ? $"-y -ss 0.8 -i \"{videoPath}\" -frames:v 1 -vf \"scale=240:-2\" -q:v 5 \"{tmp}\""
-                        : $"-y -i \"{videoPath}\" -map 0:{num} -frames:v 1 -vf \"scale=240:-2\" -q:v 5 \"{tmp}\"";
-                    MediaProcessRunner.Run(
-                        ffmpeg,
-                        arguments,
-                        TimeSpan.FromSeconds(8),
-                        captureStandardOutput: false,
-                        captureStandardError: false);
-                    if (File.Exists(tmp))
+                    bool hasCover = num >= 0;
+                    bool ok = false;
+                    if (hasCover)
                     {
-                        Image img = Image.FromFile(tmp);
+                        string coverArgs = $"-y -i \"{videoPath}\" -map 0:{num} -frames:v 1 -update 1 -vf \"scale=240:-2\" -q:v 5 \"{tmp}\"";
+                        ok = CreateThumbnailFile(ffmpeg, coverArgs, tmp);
+                    }
+
+                    if (!ok)
+                    {
+                        string frameArgs = $"-y -ss 0.8 -i \"{videoPath}\" -frames:v 1 -update 1 -vf \"scale=240:-2\" -q:v 5 \"{tmp}\"";
+                        ok = CreateThumbnailFile(ffmpeg, frameArgs, tmp);
+                    }
+
+                    if (ok && File.Exists(tmp))
+                    {
+                        Image img = LoadImageFile(tmp);
                         if (!UiThread.InvokeAsync(card, delegate
                         {
                             card.SetThumb(img);
@@ -749,16 +753,68 @@ namespace VideoRename
                             card.SetThumb(img);
                         }
                     }
+                    else if (!ok)
+                    {
+                        Logger.Warn($"缩略图生成失败：{item.path}");
+                    }
                 }
-                catch
+                catch (Exception ex)
                 {
-                    Logger.Warn($"缩略图生成失败：{item.path}");
+                    Logger.Warn($"缩略图生成失败：{item.path} -> {ex.Message}");
                 }
                 finally
                 {
                     thumbBusy.TryRemove(tmp, out var _);
                 }
             });
+        }
+
+        private bool CreateThumbnailFile(string ffmpeg, string arguments, string tmp)
+        {
+            MediaProcessResult result = MediaProcessRunner.Run(
+                ffmpeg,
+                arguments,
+                TimeSpan.FromSeconds(8),
+                captureStandardOutput: false,
+                captureStandardError: true);
+            if (result.TimedOut || result.Canceled)
+            {
+                return false;
+            }
+            if (result.ExitCode != 0)
+            {
+                Logger.Warn($"缩略图 ffmpeg 失败：{Path.GetFileName(tmp)} code={result.ExitCode} stderr={ErrorMessages.Friendly(result.StandardError)}");
+                return false;
+            }
+            return File.Exists(tmp) && new FileInfo(tmp).Length > 0;
+        }
+
+        private static string ThumbHash(string path, long size)
+        {
+            using (var md5 = System.Security.Cryptography.MD5.Create())
+            {
+                byte[] bytes = System.Text.Encoding.UTF8.GetBytes(path + "|" + size);
+                byte[] h = md5.ComputeHash(bytes);
+                return BitConverter.ToString(h).Replace("-", "").ToLowerInvariant();
+            }
+        }
+
+        private static Image LoadImageFile(string path)
+        {
+            if (!File.Exists(path) || new FileInfo(path).Length == 0)
+            {
+                throw new IOException("缩略图文件不存在或为空");
+            }
+            using (FileStream fs = File.OpenRead(path))
+            using (MemoryStream ms = new MemoryStream())
+            {
+                fs.CopyTo(ms);
+                ms.Position = 0;
+                using (Image tmp = Image.FromStream(ms, true, false))
+                {
+                    return new Bitmap(tmp);
+                }
+            }
         }
 
         private void Cards_Scroll(object sender, ScrollEventArgs e)

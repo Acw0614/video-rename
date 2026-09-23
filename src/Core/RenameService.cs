@@ -1,3 +1,4 @@
+﻿using System;
 using System.IO;
 
 namespace VideoRename
@@ -52,10 +53,10 @@ namespace VideoRename
                 Logger.Info($"重命名成功：{videoPath} -> {newPath}");
                 return new RenameResult { ok = true, newPath = newPath };
             }
-            catch
+            catch (Exception ex)
             {
-                Logger.Error($"重命名异常：{videoPath} -> {ErrorMessages.Friendly(FileOperations.LastError)}");
-                return new RenameResult { ok = false, msg = "重命名失败: " + ErrorMessages.Friendly(FileOperations.LastError) };
+                Logger.Error($"重命名异常：{videoPath} -> {ex.Message}");
+                return new RenameResult { ok = false, msg = "重命名失败: " + ex.Message };
             }
         }
     }

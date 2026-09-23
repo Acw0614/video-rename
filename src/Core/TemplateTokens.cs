@@ -11,7 +11,6 @@ namespace VideoRename
 
         private static readonly (string Label, string Template)[] Fields =
         {
-            ("扩展名", "{ext}"),
             ("大小", "{size}"),
             ("清晰度P", "{resolutionP}"),
             ("清晰度等级", "{resolution}"),

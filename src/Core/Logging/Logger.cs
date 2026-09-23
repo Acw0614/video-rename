@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Threading;
 
@@ -34,10 +34,20 @@ namespace VideoRename
                 string line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} [{level}] {message}{Environment.NewLine}";
                 lock (SyncRoot)
                 {
-                    string directory = Path.GetDirectoryName(GetLogPath());
+                    string path = GetLogPath();
+                    string directory = Path.GetDirectoryName(path);
                     if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
                         Directory.CreateDirectory(directory);
-                    File.AppendAllText(GetLogPath(), line);
+
+                    var fi = new FileInfo(path);
+                    if (fi.Exists && fi.Length > 2_000_000)
+                    {
+                        string old = path + ".old";
+                        if (File.Exists(old)) File.Delete(old);
+                        File.Move(path, old);
+                    }
+
+                    File.AppendAllText(path, line);
                 }
             }
             catch

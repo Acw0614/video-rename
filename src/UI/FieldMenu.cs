@@ -19,7 +19,6 @@ namespace VideoRename
 
         private static readonly Dictionary<string, string> Descriptions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            { "扩展名", "视频文件的扩展名，例如 mp4、mkv" },
             { "大小", "视频文件的大小，例如 1.2GB" },
             { "清晰度P", "按分辨率高度命名，例如 1080p" },
             { "清晰度等级", "清晰度等级名称，例如 FHD、2K、4K" },

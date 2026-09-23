@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.Windows.Forms;
 
@@ -12,6 +12,12 @@ namespace VideoRename
 
         private readonly string[] typedDigits = { string.Empty, string.Empty, string.Empty, string.Empty };
         private int currentSegment;
+
+        internal int CurrentSegment
+        {
+            get => currentSegment;
+            set => currentSegment = value;
+        }
         private int typedCount;
         private Timer repeatTimer;
 
@@ -152,7 +158,8 @@ namespace VideoRename
 
             if (e.KeyCode == Keys.Up || e.KeyCode == Keys.Down)
             {
-                StartRepeat(e.KeyCode == Keys.Up ? 1 : -1);
+                int step = StepForKey((e.Modifiers & Keys.Control) == Keys.Control);
+                StartRepeat(e.KeyCode == Keys.Up ? 1 : -1, step);
                 e.Handled = true;
                 e.SuppressKeyPress = true;
             }
@@ -302,13 +309,13 @@ namespace VideoRename
             return (ClientSize.Width - charWidth * 12f) / 2f;
         }
 
-        private void StartRepeat(int direction)
+        private void StartRepeat(int direction, int step)
         {
             if (repeatTimer != null) return;
 
-            AdjustCurrentSegment(direction);
+            AdjustCurrentSegment(direction, step);
             repeatTimer = new Timer { Interval = 100 };
-            repeatTimer.Tick += (_, __) => AdjustCurrentSegment(direction);
+            repeatTimer.Tick += (_, __) => AdjustCurrentSegment(direction, step);
             repeatTimer.Start();
         }
 
@@ -320,16 +327,23 @@ namespace VideoRename
             repeatTimer = null;
         }
 
-        private void AdjustCurrentSegment(int direction)
+        private static readonly int[] LargeSteps = { 10, 10, 10, 100 };
+
+        internal void AdjustCurrentSegment(int direction, int step)
         {
             int start = SegmentStarts[currentSegment];
             int length = SegmentLengths[currentSegment];
             if (!int.TryParse(Text.Substring(start, length), out int value)) return;
 
-            value = Math.Max(0, Math.Min(value + direction, SegmentMaxValues[currentSegment]));
+            value = Math.Max(0, Math.Min(value + direction * step, SegmentMaxValues[currentSegment]));
             ReplaceSegment(currentSegment, value.ToString($"D{length}"));
             RaiseValueChanged();
             Invalidate();
+        }
+
+        private int StepForKey(bool shift)
+        {
+            return shift ? LargeSteps[currentSegment] : 1;
         }
 
         private void ReplaceSegment(int segment, string value)

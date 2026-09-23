@@ -32,7 +32,7 @@ namespace VideoRename
             CardControl cardControl = this;
             Item = item;
             base.Height = 96;
-            BackColor = Theme.Back;
+            BackColor = Theme.BG;
             Cursor = Cursors.Hand;
             animStartY = base.Location.Y;
             animTargetY = base.Location.Y;
@@ -250,7 +250,7 @@ namespace VideoRename
 
         public void ApplyTheme()
         {
-            BackColor = Theme.Back;
+            BackColor = Theme.BG;
             thumb.BackColor = Theme.Drop;
             lblName.ForeColor = Theme.Text;
             lblMeta.ForeColor = Theme.Dim;
