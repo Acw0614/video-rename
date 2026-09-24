@@ -89,8 +89,10 @@ namespace VideoRename
             string ffmpeg = ffmpegOverride ?? FindTool("ffmpeg.exe");
             if (ffmpeg == null) { LastError = "找不到 ffmpeg.exe"; return false; }
 
-            string videoDir = Path.GetDirectoryName(video);
-            string tmp = Path.Combine(videoDir, $"vc_tmp_{Guid.NewGuid():N}.mp4");
+           string videoDir = Path.GetDirectoryName(video);
+            string tmpExt = Path.GetExtension(video);
+            if (string.IsNullOrEmpty(tmpExt)) tmpExt = ".tmp";
+            string tmp = Path.Combine(videoDir, $"vc_tmp_{Guid.NewGuid():N}{tmpExt}");
             string args = string.Format("-y -fflags +genpts -i \"{0}\" -i \"{1}\" {2} -c copy -disposition:v:{3} attached_pic \"{4}\"", video, image, mapArgs, newCoverIndex, tmp);
             try
             {

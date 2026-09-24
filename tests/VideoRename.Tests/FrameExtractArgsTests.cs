@@ -9,12 +9,13 @@ namespace VideoRename.Tests
         [InlineData(240, 5, true)]
         [InlineData(480, 3, false)]
         [InlineData(0, 2, false)]
-        public void BuildFrameExtractArgs_IncludesYuvj420p(int scaleWidth, int quality, bool singleThread)
+        public void BuildFrameExtractArgs_UsesPngOutput(int scaleWidth, int quality, bool singleThread)
         {
             string args = FramePickForm.BuildFrameExtractArgs("test.mp4", "1.5", scaleWidth, quality, singleThread);
 
-            Assert.Contains("format=yuvj420p", args);
-            Assert.Contains("pix_fmt yuvj420p", args);
+            Assert.Contains("-vcodec png", args);
+            Assert.DoesNotContain("mjpeg", args);
+            Assert.DoesNotContain("yuvj420p", args);
         }
 
         [Fact]
@@ -32,7 +33,17 @@ namespace VideoRename.Tests
             string args = FramePickForm.BuildFrameExtractArgs("test.mp4", "1.5", 0, 2);
 
             Assert.DoesNotContain("scale=", args);
-            Assert.Contains("format=yuvj420p", args);
+            Assert.Contains("-vcodec png", args);
+        }
+
+        [Theory]
+        [InlineData(10.880, 10.800)]
+        [InlineData(10.900, 10.800)]
+        [InlineData(0.100, 0.100)]
+        [InlineData(0.010, 0.050)]
+        public void ClampSeekSeconds_KeepsFrameInsideExtractableWindow(double seek, double expected)
+        {
+            Assert.Equal(expected, FramePickForm.ClampSeekSeconds(10.880, seek), 3);
         }
     }
 }

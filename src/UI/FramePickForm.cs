@@ -353,6 +353,23 @@ var timeInputPanel = new TableLayoutPanel
             // Generate initial preview
             SchedulePreview();
             ApplyTheme();
+
+            AttachFocusRelease(this);
+        }
+
+        // 点击不可聚焦区域（预览图、标签、面板间隙）时，把焦点从时间输入栏移开
+        private void AttachFocusRelease(Control parent)
+        {
+            parent.MouseDown += (s, e) =>
+            {
+                if (e.Button == MouseButtons.Left && txtTime != null && txtTime.Focused && trackBar != null)
+                    trackBar.Focus();
+            };
+            foreach (Control child in parent.Controls)
+            {
+                if (!ReferenceEquals(child, txtTime))
+                    AttachFocusRelease(child);
+            }
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
@@ -666,8 +683,8 @@ private async Task PreviewFrameAsync(
 
                 string secStr = TrackValueToSeconds(targetMs).ToString("0.###", CultureInfo.InvariantCulture);
                 string args = useDragQuality
-                    ? $"-y -ss {secStr} -i \"{videoPath}\" -frames:v 1 -f image2pipe -vcodec mjpeg -vf \"scale=240:-2\" -threads 1 -q:v 5 -"
-                    : $"-y -ss {secStr} -i \"{videoPath}\" -frames:v 1 -f image2pipe -vcodec mjpeg -vf \"scale=480:-2\" -q:v 3 -";
+                    ? $"-y -ss {secStr} -i \"{videoPath}\" -frames:v 1 -f image2pipe -vcodec png -vf \"scale=240:-2\" -threads 1 -q:v 5 -"
+                    : $"-y -ss {secStr} -i \"{videoPath}\" -frames:v 1 -f image2pipe -vcodec png -vf \"scale=480:-2\" -q:v 3 -";
                 MediaProcessResult result = await MediaProcessRunner.RunAsync(
                     ffmpegPath,
                     args,
@@ -780,17 +797,28 @@ private async Task PreviewFrameAsync(
 
         internal static string BuildFrameExtractArgs(string videoPath, string secStr, int scaleWidth, int quality, bool singleThread = false)
         {
-            string filter = scaleWidth > 0
-                ? $"scale={scaleWidth}:-2,format=yuvj420p"
-                : "format=yuvj420p";
+            string filterArg = scaleWidth > 0 ? $" -vf \"scale={scaleWidth}:-2\"" : "";
             string threads = singleThread ? " -threads 1" : "";
-            return $"-y -ss {secStr} -i \"{videoPath}\" -frames:v 1 -f image2pipe -vcodec mjpeg -pix_fmt yuvj420p -vf \"{filter}\"{threads} -q:v {quality} -";
+            return $"-y -ss {secStr} -i \"{videoPath}\" -frames:v 1 -f image2pipe -vcodec png{filterArg}{threads} -q:v {quality} -";
+        }
+        internal static double ClampSeekSeconds(double totalSeconds, double seek)
+        {
+            if (totalSeconds <= 0)
+                return 0;
+
+            double minSeek = 0.05;
+            double maxSeek = totalSeconds < 0.08 ? totalSeconds : totalSeconds - 0.08;
+            if (maxSeek < minSeek)
+                maxSeek = minSeek;
+
+            return Math.Clamp(seek, minSeek, maxSeek);
         }
         public async Task<byte[]> ExtractHighQualityFrameAsync(double sec)
         {
-            string secStr = sec.ToString("0.###", CultureInfo.InvariantCulture);
+            double clampedSec = ClampSeekSeconds(totalSeconds, sec);
+            string secStr = clampedSec.ToString("0.###", CultureInfo.InvariantCulture);
             // High quality: original resolution, q:v 2, pipe mode
-            string args = $"-y -ss {secStr} -i \"{videoPath}\" -frames:v 1 -f image2pipe -vcodec mjpeg -q:v 2 -";
+            string args = BuildFrameExtractArgs(videoPath, secStr, 0, 2);
             MediaProcessResult result = await MediaProcessRunner.RunAsync(
                 ffmpegPath,
                 args,
