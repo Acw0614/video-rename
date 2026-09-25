@@ -9,13 +9,49 @@
 - **59 个测试全部通过**，零回归；全套跑完约 18 秒（本轮大改前是 53 秒）
 
 ### GitHub 状态
-- 本地领先 origin/master 4 个提交
-- 需要 FlyClash 开启后 `git push`
-- 提交列表：
+- **已全部推送**（2026-09-25 22:10）。远端 `master` = `52937b8`
+- **CI 首次运行：绿**（run `36145718326`，job `build-and-test` 用时 1m32s）
+  —— 意义：59 个测试（含两个需要真实窗口的界面测试）在**全新的干净 Windows 机器**上
+  从零跑通，说明测试套件不依赖本机的任何特殊环境。
+- 本轮提交列表：
+  - `52937b8` ci: 加入 GitHub Actions 工作流（编译 + 跑测试）
+  - `606064c` docs: 同步 README 与 HANDOVER
+  - `37165a0` 工程改造：测试提速与补测、清死代码、拆 MainForm、修封面与卡片、主工程移入 `src/VideoRename/`
   - `2e70a1e` 修复 MKV 封面写入：-attach 模式移除多余的 -map 1:v:0
   - `8607832` 修复封面写入：关闭 stdout 捕获避免阻塞
   - `9731e63` 修复 MKV 封面写入：使用 -attach 替代 -disposition
   - `35262f4` 修复 MKV 封面写入和临时文件清理问题
+
+#### ⚠️ 给下一个维护者：推 CI 文件需要额外权限
+
+`.github/workflows/` 下的文件，**用令牌推送时要求令牌带 `workflow` 权限**，否则 GitHub 直接拒绝：
+```
+refusing to allow an OAuth App to create or update workflow `.github/workflows/ci.yml` without `workflow` scope
+```
+本机 `gh` 令牌原本只有 `gist / read:org / repo`。补权限：
+```
+gh auth refresh -h github.com -s workflow
+```
+**两个坑**（都实际踩过）：
+1. **`gh` 不读 git 的代理配置**。git 已配 `http.proxy=127.0.0.1:7890` 所以推送正常，
+   但 `gh` 直连 `github.com` 会超时（`wsarecv: … did not properly respond`）。
+   跑 gh 必须显式给代理：`HTTPS_PROXY=http://127.0.0.1:7890 HTTP_PROXY=http://127.0.0.1:7890 gh …`
+   （注意 `api.github.com` 正好相反：直连通、走代理 403。要用目标域名测。）
+2. **浏览器残留标签页会让授权失败**：`gh` 每次生成新的一次性代码，若在**上一次的设备激活
+   标签页**上点"继续"，授权的是**旧代码**，新起的 gh 进程永远收不到令牌
+   （表现为任务一直挂着、`gh auth status` 的 scopes 不变）。
+   给用户 `https://github.com/login/device?user_code=<新代码>` 这样的**预填链接**最稳。
+
+补完权限后，推送要用带该权限的凭据（本机 git 存的那份可能仍是旧的）：
+```
+git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin master
+```
+
+#### 已知小瑕疵（不影响功能）
+
+- CI 的 annotation 提示 `actions/checkout@v4`、`actions/setup-dotnet@v4` 依赖的 Node 20
+  已被 GitHub 标记为弃用（当前被强制跑在 Node 24 上）。暂时只是警告，
+  将来若失效，把版本号升到 `@v5` 即可。
 
 ---
 
@@ -419,10 +455,10 @@ HKCU\Software\Icaros\UseCoverArt = 1   (REG_DWORD)
 
 ## 待完成事项
 
-1. 开启 FlyClash 后 `git push`；推上去后看一眼 GitHub 上 CI 第一次是绿还是红
-   （界面类测试 `FramePickFormLivePreviewTests` / `FramePickFormCaretTests` 依赖真实窗口时序，
-   在 CI 机器上有偶发红的风险；caret 那条的环境敏感问题已于第 12 条修掉，
-   若 LivePreview 那条再红，用 `--filter` 把它单独排除或标成手动运行，别把整个 CI 关掉）
+1. **✅ 已完成**：6 个提交已于 2026-09-25 22:10 推送，CI 首次运行**绿**（run `36145718326`）。
+   担心过的界面类测试 `FramePickFormLivePreviewTests` / `FramePickFormCaretTests`
+   在干净机器上**都通过了**（caret 那条的环境敏感问题见第 12 条，已修）。
+   将来若出现偶发红，用 `--filter` 把它单独排除或标成手动运行，别把整个 CI 关掉。
 2. 新 exe 在 `src\VideoRename\bin\Debug\net8.0-windows\VideoRename.exe`（21:38 编译），
    可以直接对 `E:\垃圾文件（勿动）\录屏文件` 里的 MKV 重新执行一次「选帧封面」：
    既替换掉旧的错标 MIME 附件，也让文件 size/mtime 变化、触发 Explorer 生成新缩略图
