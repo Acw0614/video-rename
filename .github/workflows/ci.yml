@@ -1,0 +1,38 @@
+name: CI
+
+# 什么时候跑：推到 master/main、开 PR、或者手动点一下
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+
+# 同一个分支连续推两次时，自动取消上一次还没跑完的，省时间也省额度
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    # 必须是 Windows：项目是 net8.0-windows + WinForms，别的系统跑不起来
+    runs-on: windows-latest
+
+    steps:
+      - name: 取出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+          cache: true
+          cache-dependency-path: '**/*.csproj'
+
+      - name: 还原依赖
+        run: dotnet restore VideoRename.sln
+
+      - name: 编译
+        run: dotnet build VideoRename.sln -c Debug --no-restore
+
+      - name: 跑测试
+        run: dotnet test VideoRename.sln -c Debug --no-build --logger "console;verbosity=normal"
