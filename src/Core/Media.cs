@@ -147,7 +147,7 @@ namespace VideoRename
             try
             {
                 if (!Directory.Exists(directory)) return;
-                foreach (var f in Directory.EnumerateFiles(directory, "vc_tmp_*.mp4")) TryDeleteFile(f);
+                foreach (var f in Directory.EnumerateFiles(directory, "vc_tmp_*.*")) TryDeleteFile(f);
                 foreach (var f in Directory.EnumerateFiles(directory, "vframe_*.jpg")) TryDeleteFile(f);
                 foreach (var f in Directory.EnumerateFiles(directory, "vc_cover_*.jpg")) TryDeleteFile(f);
             }

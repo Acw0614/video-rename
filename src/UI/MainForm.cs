@@ -884,8 +884,11 @@ namespace VideoRename
 
         private void SetStatus(string msg, Color c)
         {
-            statusLabel.Text = msg;
-            statusLabel.ForeColor = c;
+            UiThread.InvokeAsync(this, delegate
+            {
+                statusLabel.Text = msg;
+                statusLabel.ForeColor = c;
+            });
         }
 
         private void ToggleTheme()
