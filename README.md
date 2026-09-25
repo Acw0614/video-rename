@@ -50,11 +50,13 @@ dotnet build --configuration Debug
 dotnet test
 ```
 
+编译产物位置：`src/VideoRename/bin/Debug/net8.0-windows/VideoRename.exe`
+
 ### 便携包（自包含，无需安装 .NET 运行时）
 
 ```powershell
 # 生成自包含的便携包（win-x64）
-dotnet publish --configuration Release --runtime win-x64 --self-contained true --output ./publish-portable
+dotnet publish src/VideoRename/VideoRename.csproj --configuration Release --runtime win-x64 --self-contained true --output ./publish-portable
 
 # 打包为 ZIP
 Compress-Archive -Path ./publish-portable/* -DestinationPath VideoRename-Portable-win-x64.zip
@@ -69,30 +71,39 @@ Compress-Archive -Path ./publish-portable/* -DestinationPath VideoRename-Portabl
 
 ```
 video-rename-dev/
-├── src/                      # 源代码
-│   ├── Core/                 # 核心逻辑
-│   │   ├── Config.cs         # 配置管理
-│   │   ├── Media.cs           # 媒体处理（封面、缩略图）
-│   │   ├── MediaMetadata.cs   # ffprobe 元数据读取
-│   │   ├── MediaNaming.cs     # 命名模板引擎
-│   │   ├── RenameService.cs  # 重命名服务
-│   │   ├── CoverService.cs    # 封面服务
-│   │   ├── SilentRunner.cs    # 右键静默处理
-│   │   ├── ContextMenus.cs    # 右键菜单注册
-│   │   ├── TemplateTokens.cs  # 命名模板变量
-│   │   ├── FileOperations.cs  # 文件操作
-│   │   └── Logging/Logger.cs  # 日志
-│   ├── UI/                   # 用户界面
-│   │   ├── MainForm.cs        # 主窗口
-│   │   ├── FramePickForm.cs   # 选帧封面
-│   │   ├── TemplateEditor.cs  # 模板编辑器
-│   │   ├── ConfigForm.cs      # 设置页面
-│   │   └── ...
-│   └── Properties/            # 程序集属性
-├── tests/                    # 测试项目
+├── src/
+│   └── VideoRename/           # 主工程（工程文件与源码放在同一目录）
+│       ├── VideoRename.csproj # 工程文件：决定"哪些文件属于这个程序"
+│       ├── Core/              # 核心逻辑
+│       │   ├── Config.cs         # 配置管理
+│       │   ├── Media.cs          # 媒体处理（封面、缩略图）
+│       │   ├── MediaMetadata.cs  # ffprobe 元数据读取
+│       │   ├── MediaNaming.cs    # 命名模板引擎
+│       │   ├── RenameService.cs  # 重命名服务
+│       │   ├── SilentRunner.cs   # 右键静默处理
+│       │   ├── ContextMenus.cs   # 右键菜单注册
+│       │   ├── TemplateTokens.cs # 命名模板变量
+│       │   ├── FileOperations.cs # 文件操作
+│       │   └── Logging/Logger.cs # 日志
+│       ├── UI/                # 用户界面
+│       │   ├── MainForm.cs        # 主窗口（字段、生命周期、状态、配置）
+│       │   ├── MainForm.Layout.cs # 界面搭建与布局
+│       │   ├── MainForm.Cards.cs  # 卡片列表与缩略图
+│       │   ├── MainForm.Run.cs    # 批量执行、选帧封面、重命名
+│       │   ├── FramePickForm.cs   # 选帧封面
+│       │   ├── TemplateEditor.cs  # 模板编辑器
+│       │   ├── ConfigForm.cs      # 设置页面
+│       │   └── ...
+│       └── Properties/        # 程序集属性
+├── tests/                     # 测试项目
+├── .github/workflows/ci.yml   # 每次 push 自动编译 + 跑测试
 ├── README.md
 └── VideoRename.sln
 ```
+
+> 主工程放在 `src/VideoRename/` 而不是仓库根：**工程文件（`.csproj`）所在的目录就是编译器的扫描范围**。
+> 放在仓库根时会把 `tests/` 里的测试代码一起卷进主程序，只能靠 `Compile Remove` 手工排除；
+> 放进 `src/VideoRename/` 后 `tests/` 自然落在范围之外，那行补丁就不需要了。
 
 ## 使用说明
 
