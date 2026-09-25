@@ -86,6 +86,38 @@ namespace VideoRename.Tests
         }
 
         [Fact]
+        public void SetCover_MkvFile_UsesAttachInsteadOfDisposition()
+        {
+            using (var tools = new TestTools())
+            {
+                string video = tools.WriteVideo("cover.mkv", tools.StreamJson(StreamSpec.Video(0, "av1", 1920, 1080), StreamSpec.Audio(1, "aac")));
+                string image = tools.WriteImage("cover.jpg");
+
+                Assert.True(Media.SetCover(video, image, tools.Ffprobe, tools.Ffmpeg));
+
+                string log = File.ReadAllText(tools.FfmpegLog);
+                Assert.Contains("-attach", log);
+                Assert.DoesNotContain("-disposition", log);
+            }
+        }
+
+        [Fact]
+        public void SetCover_Mp4File_UsesDispositionNotAttach()
+        {
+            using (var tools = new TestTools())
+            {
+                string video = tools.WriteVideo("cover.mp4", tools.StreamJson(StreamSpec.Video(0, "h264", 1920, 1080), StreamSpec.Audio(1, "aac")));
+                string image = tools.WriteImage("cover.jpg");
+
+                Assert.True(Media.SetCover(video, image, tools.Ffprobe, tools.Ffmpeg));
+
+                string log = File.ReadAllText(tools.FfmpegLog);
+                Assert.Contains("-disposition", log);
+                Assert.DoesNotContain("-attach", log);
+            }
+        }
+
+        [Fact]
         public void SetCover_FfmpegFailure_ReturnsFalse()
         {
             using (var tools = new TestTools(failFfmpeg: true))

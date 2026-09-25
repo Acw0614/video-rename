@@ -25,6 +25,7 @@ namespace VideoRename.Tests
             Directory.CreateDirectory(Dir);
             FfmpegLog = Path.Combine(Dir, "ffmpeg.log");
             File.WriteAllText(FfmpegLog, string.Empty, NoBom);
+            Environment.SetEnvironmentVariable("VideoRenameTestFfmpegLog", FfmpegLog);
 
             // .cmd wrappers so Process.Start("ffprobe.cmd", args) works directly
             Ffprobe = Path.Combine(Dir, "ffprobe.cmd");
@@ -63,8 +64,8 @@ $log = $env:VideoRenameTestFfmpegLog
 if ($log) { Add-Content -Path $log -Value ('ffmpeg ' + ($args -join ' ')) }
 if ($env:VideoRenameTestFfmpegFail -eq '1') { exit 1 }
 $output = $args[$args.Length - 1]
-if ($output -match '\.mp4$') { [IO.File]::WriteAllText($output, 'fake output') }
-elseif ($output -match '\.jpg$') { [IO.File]::WriteAllText($output, 'fake frame') }
+if ($output -match '\.(mp4|mkv|m4v|mov|avi|wmv|flv|webm|ts)$') { [IO.File]::WriteAllText($output, 'fake output') }
+elseif ($output -match '\.(jpg|jpeg|png|bmp)$') { [IO.File]::WriteAllText($output, 'fake frame') }
 exit 0
 ";
 

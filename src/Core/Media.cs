@@ -84,16 +84,30 @@ namespace VideoRename
         public static bool SetCover(string video, string image, string ffprobeOverride, string ffmpegOverride)
         {
             string ffprobe = ffprobeOverride ?? FindTool("ffprobe.exe");
-            string mapArgs = GetStreamMappingArgs(ffprobe, video, out int newCoverIndex);
-            if (mapArgs == null) { LastError = "无法解析视频流信息，封面写入已取消"; return false; }
             string ffmpeg = ffmpegOverride ?? FindTool("ffmpeg.exe");
             if (ffmpeg == null) { LastError = "找不到 ffmpeg.exe"; return false; }
 
-           string videoDir = Path.GetDirectoryName(video);
+            string videoDir = Path.GetDirectoryName(video);
             string tmpExt = Path.GetExtension(video);
             if (string.IsNullOrEmpty(tmpExt)) tmpExt = ".tmp";
             string tmp = Path.Combine(videoDir, $"vc_tmp_{Guid.NewGuid():N}{tmpExt}");
-            string args = string.Format("-y -fflags +genpts -i \"{0}\" -i \"{1}\" {2} -c copy -disposition:v:{3} attached_pic \"{4}\"", video, image, mapArgs, newCoverIndex, tmp);
+
+            string ext = Path.GetExtension(video).ToLowerInvariant();
+            string args;
+            if (ext == ".mkv")
+            {
+                // MKV uses attachments for cover art, not stream disposition
+                string mapArgs = GetStreamMappingArgs(ffprobe, video, out _);
+                if (mapArgs == null) { LastError = "无法解析视频流信息，封面写入已取消"; return false; }
+                args = string.Format("-y -fflags +genpts -i \"{0}\" {1} -c copy -attach \"{2}\" -metadata:s:t mimetype=image/jpeg -metadata:s:t filename=cover.jpg \"{3}\"", video, mapArgs, image, tmp);
+            }
+            else
+            {
+                // MP4 and other containers use stream mapping + disposition
+                string mapArgs = GetStreamMappingArgs(ffprobe, video, out int newCoverIndex);
+                if (mapArgs == null) { LastError = "无法解析视频流信息，封面写入已取消"; return false; }
+                args = string.Format("-y -fflags +genpts -i \"{0}\" -i \"{1}\" {2} -c copy -disposition:v:{3} attached_pic \"{4}\"", video, image, mapArgs, newCoverIndex, tmp);
+            }
             try
             {
                 MediaProcessResult result = MediaProcessRunner.Run(ffmpeg, args, TimeSpan.FromMinutes(30), captureStandardError: true);
