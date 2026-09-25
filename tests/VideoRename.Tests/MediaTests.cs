@@ -141,6 +141,80 @@ namespace VideoRename.Tests
             }
         }
 
+        // PNG magic: 89 50 4E 47 0D 0A 1A 0A + IHDR length/type
+        private static readonly byte[] PngHeader = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52 };
+        // JPEG magic: FF D8 FF E0 + JFIF length/marker
+        private static readonly byte[] JpegHeader = { 0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01 };
+
+        [Fact]
+        public void SetCover_MkvWithPngPayload_DeclaresPngMime()
+        {
+            using (var tools = new TestTools())
+            {
+                string video = tools.WriteVideo("png_cover.mkv", tools.StreamJson(StreamSpec.Video(0, "av1", 1920, 1080), StreamSpec.Audio(1, "aac")));
+                string image = tools.WriteImageBytes("frame.png", PngHeader);
+
+                Assert.True(Media.SetCover(video, image, tools.Ffprobe, tools.Ffmpeg));
+
+                string log = File.ReadAllText(tools.FfmpegLog);
+                Assert.Contains("mimetype=image/png", log);
+                Assert.Contains("filename=cover.png", log);
+            }
+        }
+
+        [Fact]
+        public void SetCover_MkvWithJpegPayload_DeclaresJpegMime()
+        {
+            using (var tools = new TestTools())
+            {
+                string video = tools.WriteVideo("jpeg_cover.mkv", tools.StreamJson(StreamSpec.Video(0, "av1", 1920, 1080), StreamSpec.Audio(1, "aac")));
+                string image = tools.WriteImageBytes("frame.jpg", JpegHeader);
+
+                Assert.True(Media.SetCover(video, image, tools.Ffprobe, tools.Ffmpeg));
+
+                string log = File.ReadAllText(tools.FfmpegLog);
+                Assert.Contains("mimetype=image/jpeg", log);
+                Assert.Contains("filename=cover.jpg", log);
+            }
+        }
+
+        [Fact]
+        public void SetCover_MkvPngBytesNamedJpg_DeclaresPngMime()
+        {
+            // 回归：选帧封面产出的是 PNG 字节，但临时文件名是 vc_cover_*.jpg。
+            // MIME 必须按内容判定；否则 MKV 里出现「PNG 数据号称 image/jpeg」，
+            // ffmpeg 读取该封面流时报 "bits ... is invalid"、宽高为 0，封面等于废掉。
+            using (var tools = new TestTools())
+            {
+                string video = tools.WriteVideo("mismatch.mkv", tools.StreamJson(StreamSpec.Video(0, "av1", 1920, 1080), StreamSpec.Audio(1, "aac")));
+                string image = tools.WriteImageBytes("vc_cover_0123456789abcdef.jpg", PngHeader);
+
+                Assert.True(Media.SetCover(video, image, tools.Ffprobe, tools.Ffmpeg));
+
+                string log = File.ReadAllText(tools.FfmpegLog);
+                Assert.Contains("mimetype=image/png", log);
+                Assert.Contains("filename=cover.png", log);
+                Assert.DoesNotContain("mimetype=image/jpeg", log);
+            }
+        }
+
+        [Fact]
+        public void SetCover_MkvWithUnknownHeader_FallsBackToExtension()
+        {
+            using (var tools = new TestTools())
+            {
+                string video = tools.WriteVideo("unknown.mkv", tools.StreamJson(StreamSpec.Video(0, "av1", 1920, 1080), StreamSpec.Audio(1, "aac")));
+                // "fake image" has no recognizable header -> extension decides
+                string image = tools.WriteImage("cover.jpg");
+
+                Assert.True(Media.SetCover(video, image, tools.Ffprobe, tools.Ffmpeg));
+
+                string log = File.ReadAllText(tools.FfmpegLog);
+                Assert.Contains("mimetype=image/jpeg", log);
+                Assert.Contains("filename=cover.jpg", log);
+            }
+        }
+
         [Fact]
         public void SetCover_FfmpegFailure_ReturnsFalse()
         {

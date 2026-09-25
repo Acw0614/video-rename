@@ -6,7 +6,7 @@ namespace VideoRename
 {
     public static class MediaNaming
     {
-        public static string BuildNewName(string file, string template, out string skipMsg)
+        public static string BuildNewName(string file, string template, out string skipMsg, string ffprobeOverride = null)
         {
             skipMsg = null;
 
@@ -17,7 +17,7 @@ namespace VideoRename
             double durSec = 0;
             bool metaOk = false;
 
-            string ffprobe = Media.FindTool("ffprobe.exe");
+            string ffprobe = ffprobeOverride ?? Media.FindTool("ffprobe.exe");
             bool useFfprobe = ffprobe != null && File.Exists(ffprobe);
 
             if (useFfprobe)

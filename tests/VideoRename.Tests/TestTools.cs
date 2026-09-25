@@ -1,18 +1,128 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using VideoRename;
 
 [assembly: Xunit.CollectionBehavior(DisableTestParallelization = true)]
 
 namespace VideoRename.Tests
 {
+    // 逻辑测试（改名、封面、模板、元数据）本来就不需要真的启动 ffmpeg/ffprobe。
+    // 旧做法是生成 .cmd + PowerShell 假脚本、改 PATH、写假的 .exe 桩 —— 每次调用都要
+    // 一次进程冷启动（约 1 秒），49 个测试因此要跑 50 多秒，还依赖外部脚本能被执行。
+    // 现在用一个内存实现顶掉 MediaProcessRunner.Current，行为对齐旧假脚本：
+    //   - ffprobe：把 <视频文件>.json 原样吐到 stdout
+    //   - ffmpeg ：把命令行追加到日志文件，并"生成"输出文件
+    internal sealed class FakeMediaProcessRunner : IMediaProcessRunner
+    {
+        private static readonly string[] VideoExtensions = { ".mp4", ".mkv", ".m4v", ".mov", ".avi", ".wmv", ".flv", ".webm", ".ts" };
+        private static readonly string[] ImageExtensions = { ".jpg", ".jpeg", ".png", ".bmp" };
+
+        private readonly string _log;
+        private readonly bool _failFfmpeg;
+
+        public FakeMediaProcessRunner(string log, bool failFfmpeg)
+        {
+            _log = log;
+            _failFfmpeg = failFfmpeg;
+        }
+
+        public MediaProcessResult Run(
+            string fileName,
+            string arguments,
+            TimeSpan timeout,
+            bool captureStandardOutput = true,
+            bool captureStandardError = false,
+            CancellationToken cancellationToken = default,
+            Action<Process> processStarted = null)
+        {
+            return RunAsync(fileName, arguments, timeout, captureStandardOutput, captureStandardError, cancellationToken, processStarted)
+                .GetAwaiter().GetResult();
+        }
+
+        public Task<MediaProcessResult> RunAsync(
+            string fileName,
+            string arguments,
+            TimeSpan timeout,
+            bool captureStandardOutput = true,
+            bool captureStandardError = false,
+            CancellationToken cancellationToken = default,
+            Action<Process> processStarted = null)
+        {
+            if (cancellationToken.IsCancellationRequested)
+                return Task.FromResult(MediaProcessResult.CanceledBeforeStart());
+
+            bool isProbe = Path.GetFileName(fileName ?? string.Empty)
+                .StartsWith("ffprobe", StringComparison.OrdinalIgnoreCase);
+            return Task.FromResult(isProbe ? Probe(arguments) : Encode(arguments));
+        }
+
+        private static MediaProcessResult Probe(string arguments)
+        {
+            if (Environment.GetEnvironmentVariable("VideoRenameTestFfprobeFail") == "1")
+                return new MediaProcessResult(1, false, false, Array.Empty<byte>(), string.Empty);
+
+            string video = LastArgument(arguments);
+            string json = File.ReadAllText(video + ".json");
+            return new MediaProcessResult(0, false, false, Encoding.UTF8.GetBytes(json), string.Empty);
+        }
+
+        private MediaProcessResult Encode(string arguments)
+        {
+            File.AppendAllText(_log, "ffmpeg " + arguments + Environment.NewLine, new UTF8Encoding(false));
+
+            if (_failFfmpeg)
+                return new MediaProcessResult(1, false, false, Array.Empty<byte>(), "fake ffmpeg failure");
+
+            string output = LastArgument(arguments);
+            string extension = Path.GetExtension(output ?? string.Empty).ToLowerInvariant();
+            if (Array.IndexOf(VideoExtensions, extension) >= 0)
+                File.WriteAllText(output, "fake output", new UTF8Encoding(false));
+            else if (Array.IndexOf(ImageExtensions, extension) >= 0)
+                File.WriteAllText(output, "fake frame", new UTF8Encoding(false));
+
+            return new MediaProcessResult(0, false, false, Array.Empty<byte>(), string.Empty);
+        }
+
+        // 取命令行里最后一个参数，并按 Windows 规则去掉包裹的引号。
+        private static string LastArgument(string arguments)
+        {
+            string last = null;
+            var current = new StringBuilder();
+            bool inQuotes = false;
+            foreach (char c in arguments ?? string.Empty)
+            {
+                if (c == '"')
+                {
+                    inQuotes = !inQuotes;
+                    continue;
+                }
+                if (!inQuotes && char.IsWhiteSpace(c))
+                {
+                    if (current.Length > 0)
+                    {
+                        last = current.ToString();
+                        current.Clear();
+                    }
+                    continue;
+                }
+                current.Append(c);
+            }
+            if (current.Length > 0) last = current.ToString();
+            return last;
+        }
+    }
+
     public class TestTools : IDisposable
     {
         private static readonly UTF8Encoding NoBom = new UTF8Encoding(false);
-        private readonly string savedPath;
+        private readonly IMediaProcessRunner savedRunner;
+        private readonly int? savedRetryDelay;
 
         public string Dir { get; }
         public string Ffprobe { get; }
@@ -25,49 +135,21 @@ namespace VideoRename.Tests
             Directory.CreateDirectory(Dir);
             FfmpegLog = Path.Combine(Dir, "ffmpeg.log");
             File.WriteAllText(FfmpegLog, string.Empty, NoBom);
-            Environment.SetEnvironmentVariable("VideoRenameTestFfmpegLog", FfmpegLog);
 
-            // .cmd wrappers so Process.Start("ffprobe.cmd", args) works directly
-            Ffprobe = Path.Combine(Dir, "ffprobe.cmd");
-            Ffmpeg = Path.Combine(Dir, "ffmpeg.cmd");
-            string ffprobePs1 = Path.Combine(Dir, "ffprobe.ps1");
-            string ffmpegPs1 = Path.Combine(Dir, "ffmpeg.ps1");
-            File.WriteAllText(ffprobePs1, FfprobeScript, NoBom);
-            File.WriteAllText(ffmpegPs1, FfmpegScript, NoBom);
-            string ffprobeWrapper = "@powershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0ffprobe.ps1\" %*\r\n";
-            string ffmpegWrapper = "@powershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0ffmpeg.ps1\" %*\r\n";
-            File.WriteAllText(Ffprobe, ffprobeWrapper, NoBom);
-            File.WriteAllText(Ffmpeg, ffmpegWrapper, NoBom);
-            // .exe stubs so Media.FindTool("ffprobe.exe") discovers them in PATH
-            File.WriteAllText(Path.Combine(Dir, "ffprobe.exe"), ffprobeWrapper, NoBom);
-            File.WriteAllText(Path.Combine(Dir, "ffmpeg.exe"), ffmpegWrapper, NoBom);
+            // 这两个路径只当作"工具在哪"，永远不会被真正执行（见 FakeMediaProcessRunner）。
+            // MediaNaming 会 File.Exists 检查 ffprobe，所以必须是真实存在的文件。
+            Ffprobe = Path.Combine(Dir, "ffprobe.stub");
+            Ffmpeg = Path.Combine(Dir, "ffmpeg.stub");
+            File.WriteAllText(Ffprobe, string.Empty, NoBom);
+            File.WriteAllText(Ffmpeg, string.Empty, NoBom);
 
-            // Prepend test dir to PATH so FindTool can locate the .exe stubs
-            savedPath = Environment.GetEnvironmentVariable("PATH");
-            Environment.SetEnvironmentVariable("PATH", Dir + ";" + savedPath);
+            savedRunner = MediaProcessRunner.Current;
+            MediaProcessRunner.Current = new FakeMediaProcessRunner(FfmpegLog, failFfmpeg);
 
-            if (failFfmpeg)
-                Environment.SetEnvironmentVariable("VideoRenameTestFfmpegFail", "1");
+            // 文件被锁的用例会走 ReplaceWithRetry，生产节奏是 19 × 750ms ≈ 14 秒。
+            savedRetryDelay = FileOperations.RetryDelayMsOverride;
+            FileOperations.RetryDelayMsOverride = 1;
         }
-
-        private const string FfprobeScript = @"
-$video = $args[$args.Length - 1]
-if ($env:VideoRenameTestFfprobeFail -eq '1') { exit 1 }
-$jsonFile = $video + '.json'
-$json = Get-Content -Path $jsonFile -Raw
-[Console]::Out.Write($json)
-exit 0
-";
-
-        private const string FfmpegScript = @"
-$log = $env:VideoRenameTestFfmpegLog
-if ($log) { Add-Content -Path $log -Value ('ffmpeg ' + ($args -join ' ')) }
-if ($env:VideoRenameTestFfmpegFail -eq '1') { exit 1 }
-$output = $args[$args.Length - 1]
-if ($output -match '\.(mp4|mkv|m4v|mov|avi|wmv|flv|webm|ts)$') { [IO.File]::WriteAllText($output, 'fake output') }
-elseif ($output -match '\.(jpg|jpeg|png|bmp)$') { [IO.File]::WriteAllText($output, 'fake frame') }
-exit 0
-";
 
         public string WriteVideo(string name, string streamJson)
         {
@@ -81,6 +163,13 @@ exit 0
         {
             string path = Path.Combine(Dir, name);
             File.WriteAllText(path, "fake image", NoBom);
+            return path;
+        }
+
+        public string WriteImageBytes(string name, byte[] content)
+        {
+            string path = Path.Combine(Dir, name);
+            File.WriteAllBytes(path, content);
             return path;
         }
 
@@ -107,9 +196,8 @@ exit 0
 
         public void Dispose()
         {
-            Environment.SetEnvironmentVariable("VideoRenameTestFfmpegFail", null);
-            Environment.SetEnvironmentVariable("VideoRenameTestFfprobeFail", null);
-            Environment.SetEnvironmentVariable("PATH", savedPath);
+            MediaProcessRunner.Current = savedRunner;
+            FileOperations.RetryDelayMsOverride = savedRetryDelay;
             try { Directory.Delete(Dir, true); } catch { }
         }
     }

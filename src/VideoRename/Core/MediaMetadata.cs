@@ -58,51 +58,6 @@ namespace VideoRename
             return -1;
         }
 
-        public static int CountVideoStreams(string ffprobe, string file)
-        {
-            try
-            {
-                string args = string.Format("-v quiet -show_streams -show_entries stream=codec_type \"{0}\"", file);
-                var result = MediaProcessRunner.Run(ffprobe, args, TimeSpan.FromSeconds(5));
-                if (result.TimedOut || result.Canceled) return 0;
-                int count = 0;
-                foreach (Match blk in Regex.Matches(result.StandardOutput, @"\[STREAM\]([\s\S]*?)\[/STREAM\]"))
-                {
-                    if (Regex.IsMatch(blk.Groups[1].Value, @"codec_type=video")) count++;
-                }
-                return count;
-            }
-            catch
-            {
-                Logger.Warn($"视频流计数失败：{Path.GetFileName(file)}");
-            }
-
-            return 0;
-        }
-
-        public static int CountStreams(string ffprobe, string file)
-        {
-            try
-            {
-                string args = string.Format("-v quiet -show_streams -show_entries stream=index \"{0}\"", file);
-                var result = MediaProcessRunner.Run(ffprobe, args, TimeSpan.FromSeconds(5));
-                if (result.TimedOut || result.Canceled) return 0;
-                int count = 0;
-                foreach (Match m in Regex.Matches(result.StandardOutput, @"index=(\d+)"))
-                {
-                    if (m.Success) count++;
-                }
-
-                return count;
-            }
-            catch
-            {
-                Logger.Warn($"媒体流计数失败：{Path.GetFileName(file)}");
-            }
-
-            return 0;
-        }
-
         private class StreamInfo
         {
             public int Index { get; set; }
@@ -232,12 +187,6 @@ namespace VideoRename
             }
 
             return null;
-        }
-
-        public static string ReadDurFfprobe(string ffprobe, string file)
-        {
-            double? d = ReadDurationSeconds(ffprobe, file);
-            return d.HasValue ? TemplateTokens.FormatDuration(d.Value) : null;
         }
 
     }

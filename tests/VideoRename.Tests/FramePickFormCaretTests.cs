@@ -41,6 +41,13 @@ namespace VideoRename.Tests
 
         private static void RunTimeInputCaretScenario()
         {
+            // 注意：必须查「本测试线程」的光标状态，不能传 0。
+            // GetGUIThreadInfo 的 idThread=0 表示「当前前台窗口所属的线程」——
+            // 那是别的程序（用户切到浏览器/终端时）的线程，会读到别人的光标，
+            // 导致本测试随机变红。本测试要验证的是：我们自己的输入框
+            // 不要再画出系统光标（产品已改用自绘光标）。
+            uint uiThreadId = GetCurrentThreadId();
+
             using (var form = new FramePickForm(
                 "caret-test.mp4",
                 1,
@@ -78,10 +85,14 @@ namespace VideoRename.Tests
                     Application.DoEvents();
 
                     var info = new GuiThreadInfo { cbSize = Marshal.SizeOf<GuiThreadInfo>() };
-                    Assert.True(GetGUIThreadInfo(0, ref info), "无法读取时间输入控件的插入符状态");
-                    Assert.Equal(
-                        IntPtr.Zero,
-                        info.hwndCaret);
+                    Assert.True(GetGUIThreadInfo(uiThreadId, ref info), "无法读取时间输入控件的插入符状态");
+                    // 前提校验：必须真的取到本线程的状态，否则 hwndCaret=0 只是因为什么都没查到，
+                    // 后面的断言就成了空断言（永远通过）。
+                    Assert.True(info.hwndFocus != IntPtr.Zero,
+                        "没取到本线程的焦点窗口（hwndFocus=0），插入符断言将失去意义");
+                    Assert.True(
+                        info.hwndCaret == IntPtr.Zero,
+                        $"时间输入控件上出现了系统光标 hwndCaret={info.hwndCaret}");
                 }
 
                 form.Close();
@@ -109,6 +120,9 @@ namespace VideoRename.Tests
 
         [DllImport("user32.dll")]
         private static extern bool GetGUIThreadInfo(uint idThread, ref GuiThreadInfo lpgui);
+
+        [DllImport("kernel32.dll")]
+        private static extern uint GetCurrentThreadId();
 
         [StructLayout(LayoutKind.Sequential)]
         private struct Rect

@@ -1,0 +1,501 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Microsoft.Win32;
+using VideoRename;
+
+namespace VideoRename
+{
+    internal partial class MainForm : Form
+    {
+
+        private static Size AdaptSize(int w, int h)
+        {
+            try
+            {
+                Rectangle workingArea = Screen.PrimaryScreen.WorkingArea;
+                int val = Math.Min(h, workingArea.Height - 40);
+                int val2 = Math.Min(w, workingArea.Width - 40);
+                return new Size(Math.Max(val2, 560), Math.Max(val, 480));
+            }
+            catch
+            {
+                return new Size(w, h);
+            }
+        }
+
+
+        private void BuildUi()
+        {
+            BuildTitleBar();
+            BuildDropZone();
+            BuildToolbar();
+            BuildBottomBar();
+            SetupTooltips();
+            base.Resize += delegate
+            {
+                Relayout();
+                LayoutCards();
+            };
+        }
+
+
+        private void BuildTitleBar()
+        {
+            header = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 64,
+                BackColor = Theme.Panel
+            };
+            header.MouseDown += TitleBar_MouseDown;
+            logo = new Label
+            {
+                Text = "淮 · Video Rename",
+                Size = new Size(300, 34),
+                Font = new Font("Microsoft YaHei UI", 15f, FontStyle.Bold),
+                ForeColor = Theme.Title,
+                Location = new Point(24, 15)
+            };
+            logo.MouseDown += TitleBar_MouseDown;
+            sub = new Label
+            {
+                Text = "批量重命名 · 封面替换 · 画质无损",
+                Size = new Size(460, 20),
+                Font = new Font("Microsoft YaHei UI", 8.5f),
+                ForeColor = Theme.Dim,
+                Location = new Point(24, 44)
+            };
+            sub.MouseDown += TitleBar_MouseDown;
+            btnMin = new DotButton("min");
+            btnMin.Click += delegate
+            {
+                base.WindowState = FormWindowState.Minimized;
+            };
+            btnMax = new DotButton("max");
+            btnMax.Click += delegate
+            {
+                base.WindowState = ((base.WindowState != FormWindowState.Maximized) ? FormWindowState.Maximized : FormWindowState.Normal);
+            };
+            btnClose = new DotButton("close");
+            btnClose.Click += delegate
+            {
+                Close();
+            };
+            header.Controls.Add(logo);
+            header.Controls.Add(sub);
+            header.Controls.Add(btnMin);
+            header.Controls.Add(btnMax);
+            header.Controls.Add(btnClose);
+            darkBtn = new DotButton("dark");
+            darkBtn.Click += delegate
+            {
+                ToggleTheme();
+            };
+            header.Controls.Add(darkBtn);
+            base.Controls.Add(header);
+        }
+
+
+        private void BuildDropZone()
+        {
+            dropZone = new Panel
+            {
+                AllowDrop = true,
+                BackColor = Theme.Drop
+            };
+            dropZone.Paint += DropZone_Paint;
+            dropZone.DragEnter += DropZone_DragEnter;
+            dropZone.DragLeave += delegate
+            {
+                dropZone.BackColor = Theme.Drop;
+                dropZone.Invalidate();
+            };
+            dropZone.DragDrop += DropZone_DragDrop;
+            dropZone.MouseDown += delegate
+            {
+                OpenImportDialog();
+            };
+            base.Controls.Add(dropZone);
+            btnImportFolder = new Button
+            {
+                Text = "导入文件夹",
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Theme.Panel,
+                ForeColor = Theme.Text,
+                Font = new Font("Microsoft YaHei UI", 9f),
+                Cursor = Cursors.Hand
+            };
+            btnImportFolder.FlatAppearance.BorderSize = 0;
+            btnImportFolder.FlatAppearance.BorderColor = Theme.Border;
+            btnImportFolder.Click += delegate
+            {
+                OpenFolderImportDialog();
+            };
+            base.Controls.Add(btnImportFolder);
+            cardsPanel = new SmoothScrollPanel
+           {
+                AutoScroll = true,
+                BackColor = Theme.BG
+           };
+            cardsPanel.HorizontalScroll.Enabled = false;
+            cardsPanel.HorizontalScroll.Visible = false;
+            cardsPanel.Scroll += Cards_Scroll;
+            cardsPanel.AllowDrop = true;
+            cardsPanel.DragEnter += DropZone_DragEnter;
+            cardsPanel.DragDrop += DropZone_DragDrop;
+            cardsPanel.Paint += delegate(object s, PaintEventArgs e)
+            {
+                using (Pen pen = new Pen(Theme.Dark ? Color.FromArgb(255, 120, 120, 120) : Color.FromArgb(255, 180, 180, 180), 1.4f))
+                {
+                    pen.DashStyle = DashStyle.Dash;
+                    e.Graphics.DrawRectangle(pen, 0, 0, cardsPanel.Width - 1, cardsPanel.Height - 1);
+                }
+            };
+            base.Controls.Add(cardsPanel);
+            overlayTop = new FadeOverlay(top: true)
+            {
+                Location = new Point(24, 198),
+                Size = new Size(base.Width - 48, 36)
+            };
+            overlayBottom = new FadeOverlay(top: false)
+            {
+                Location = new Point(24, base.Height - 188),
+                Size = new Size(base.Width - 48, 36)
+            };
+            base.Controls.Add(overlayTop);
+            base.Controls.Add(overlayBottom);
+        }
+
+
+        private void BuildToolbar()
+        {
+            btnConfig = new Button
+           {
+               Text = "模板",
+               FlatStyle = FlatStyle.Flat,
+               BackColor = Theme.Panel,
+               ForeColor = Theme.Text,
+               Font = new Font("Microsoft YaHei UI", 9f),
+               Cursor = Cursors.Hand
+           };
+           btnConfig.FlatAppearance.BorderSize = 1;
+           btnConfig.FlatAppearance.BorderColor = Theme.Border;
+           btnConfig.Click += delegate
+          {
+              ShowConfig();
+          };
+           base.Controls.Add(btnConfig);
+           btnContext = new Button
+           {
+               Text = "清空",
+               FlatStyle = FlatStyle.Flat,
+               BackColor = Theme.Panel,
+               ForeColor = Theme.Text,
+               Font = new Font("Microsoft YaHei UI", 9f),
+           };
+           btnContext.FlatAppearance.BorderSize = 1;
+           btnContext.FlatAppearance.BorderColor = Theme.Border;
+           btnContext.Click += delegate
+           {
+               ClearCardList();
+           };
+           base.Controls.Add(btnContext);
+           tplBorder = new Panel
+           {
+               BackColor = Theme.Panel
+           };
+           tplBorder.Paint += delegate(object s, PaintEventArgs e)
+           {
+               using Pen pen = new Pen(Theme.Border, 1f);
+               Rectangle clientRectangle = tplBorder.ClientRectangle;
+               e.Graphics.DrawRectangle(pen, clientRectangle.X, clientRectangle.Y, clientRectangle.Width - 1, clientRectangle.Height - 1);
+           };
+           base.Controls.Add(tplBorder);
+           tplBox = new TemplateEditor
+           {
+               BackColor = Theme.Panel
+           };
+           tplBox.Display = TemplateTokens.ToDisplay(config.NameTemplate);
+           tplBox.Changed += (s, e) => SaveConfig();
+           tplBorder.Controls.Add(tplBox);
+           btnRun = new Button
+           {
+               Text = "开始处理",
+               FlatStyle = FlatStyle.Flat,
+               BackColor = Theme.Panel,
+               ForeColor = Theme.Text,
+               Font = new Font("Microsoft YaHei UI", 9f),
+               Cursor = Cursors.Hand
+           };
+           btnRun.FlatAppearance.BorderSize = 1;
+           btnRun.FlatAppearance.BorderColor = Theme.Border;
+           btnRun.Click += delegate
+           {
+               RunAll();
+           };
+           base.Controls.Add(btnRun);
+
+           btnRestoreCover = new Button
+           {
+               Text = "删除封面",
+               FlatStyle = FlatStyle.Flat,
+               BackColor = Theme.Panel,
+               ForeColor = Theme.Text,
+               Font = new Font("Microsoft YaHei UI", 9f),
+               Cursor = Cursors.Hand
+           };
+           btnRestoreCover.FlatAppearance.BorderSize = 1;
+           btnRestoreCover.FlatAppearance.BorderColor = Theme.Border;
+           btnRestoreCover.Click += delegate
+           {
+               if (MessageBox.Show("确定要删除所有视频的封面吗？", "淮 · Video Rename", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+               {
+                   RestoreAllCovers();
+               }
+           };
+           base.Controls.Add(btnRestoreCover);
+
+            btnReset = new GhostButton(true)
+            {
+                Text = "字段",
+                ForeColor = Theme.Text,
+                Font = new Font("Microsoft YaHei UI", 9f)
+            };
+            btnReset.Click += (s, e) =>
+            {
+                try
+                {
+                    var menu = new FieldMenu();
+                    menu.OnFieldClicked += (s, args) => { tplBox.AddField(args.Label); menu.Close(); };
+                    menu.ShowBelow(btnReset, TemplateTokens.GetFieldLabels());
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show($"字段菜单打开失败:\n{ex.Message}\n\n{ex.StackTrace}", "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            };
+            tplBorder.Controls.Add(btnReset);
+        }
+
+
+        private void BuildBottomBar()
+        {
+            bar = new Panel
+            {
+                Dock = DockStyle.Bottom,
+                Height = 28,
+                BackColor = Theme.BG,
+                Padding = new Padding(24, 0, 24, 0)
+            };
+            sponsorBtn = new Label
+            {
+                Text = "赞助",
+                Size = new Size(44, 22),
+                ForeColor = Theme.Dim,
+                Font = new Font("Microsoft YaHei UI", 8.5f),
+                Location = new Point(24, 3),
+                Cursor = Cursors.Hand
+            };
+            sponsorBtn.MouseEnter += delegate
+            {
+                sponsorBtn.ForeColor = Theme.Gold;
+            };
+            sponsorBtn.MouseLeave += delegate
+            {
+                sponsorBtn.ForeColor = Theme.Dim;
+            };
+            sponsorBtn.Click += delegate
+            {
+                ShowSponsor();
+            };
+            helpBtn = new Label
+            {
+                Text = "帮助",
+                Size = new Size(44, 22),
+                ForeColor = Theme.Dim,
+                Font = new Font("Microsoft YaHei UI", 8.5f),
+                Location = new Point(76, 3),
+                Cursor = Cursors.Hand
+            };
+            helpBtn.MouseEnter += delegate
+            {
+                helpBtn.ForeColor = Theme.Gold;
+            };
+            helpBtn.MouseLeave += delegate
+            {
+                helpBtn.ForeColor = Theme.Dim;
+            };
+            helpBtn.Click += delegate
+            {
+                ShowHelp();
+            };
+            statusLabel = new Label
+            {
+                Text = "就绪",
+                AutoSize = true,
+                MaximumSize = new Size(300, 0),
+                ForeColor = Theme.Dim,
+                Font = new Font("Microsoft YaHei UI", 8.5f),
+                Location = new Point(128, 3)
+            };
+            versionStatus = new Label
+            {
+                Text = APP_VERSION,
+                Font = new Font("Microsoft YaHei UI", 8.5f),
+                ForeColor = Theme.Dimmer,
+                AutoSize = true,
+                Location = new Point(0, 0)
+            };
+            bar.Controls.Add(sponsorBtn);
+            bar.Controls.Add(helpBtn);
+            bar.Controls.Add(statusLabel);
+            bar.Controls.Add(versionStatus);
+            base.Controls.Add(bar);
+        }
+
+
+        private void SetupTooltips()
+        {
+            tt = new ToolTip();
+            tt.SetToolTip(btnRun, "开始处理：重命名所有视频并写入封面");
+            tt.SetToolTip(btnImportFolder, "导入文件夹中的全部视频");
+             tt.SetToolTip(btnRestoreCover, "删除封面：提取首帧作为封面并清除旧封面");
+            tt.SetToolTip(darkBtn, "切换夜间模式");
+            tt.SetToolTip(btnContext, "清空视频列表");
+            tt.SetToolTip(btnConfig, "打开模板设置：自定义封面与重命名模板（拖视频到程序图标上即按此配置处理）");
+            tt.SetToolTip(tplBox, "拖字段插入；←→选择；Backspace删除整段字段");
+            tt.SetToolTip(btnReset, "拖拽字段到命名框插入");
+            tt.SetToolTip(helpBtn, "打开使用教程");
+            tt.SetToolTip(sponsorBtn, "支持开发者");
+            tt.SetToolTip(dropZone, "拖入视频、文件夹或封面图片，或点击此处选择视频文件，或点击右侧按钮导入文件夹");
+            tt.SetToolTip(btnMin, "最小化");
+            tt.SetToolTip(btnMax, "最大化 / 还原");
+            tt.SetToolTip(btnClose, "关闭");
+        }
+
+
+        private void Relayout()
+        {
+            int w = base.ClientSize.Width;
+            int h = base.ClientSize.Height;
+
+            btnMin.SetBounds(w - 96, 14, 20, 20);
+            btnMax.SetBounds(w - 68, 14, 20, 20);
+            btnClose.SetBounds(w - 40, 14, 20, 20);
+           darkBtn.SetBounds(w - 124, 14, 20, 20);
+
+            dropZone.SetBounds(24, 96, w - 48, 50);
+
+            int cardsTop = 158;
+            int bottomAreaHeight = 88;
+            cardsPanel.SetBounds(24, cardsTop, w - 48, h - cardsTop - bottomAreaHeight);
+            overlayTop.SetBounds(24, cardsTop, w - 48, 36);
+            overlayBottom.SetBounds(24, h - bottomAreaHeight - 36, w - 48, 36);
+
+            int btnRowY = h - bottomAreaHeight + 12;
+            
+           const int btnGap = 10;
+           const int rightMargin = 24;
+           const int btnConfigWidth = 60;
+           const int btnContextWidth = 60;
+           const int btnRestoreWidth = 96;
+           const int btnRunWidth = 128;
+           const int tplMinWidth = 300;
+           const int resetWidth = 60;
+
+            int tplBorderLeft = 24;
+            int btnConfigLeft = tplBorderLeft + Math.Max(tplMinWidth, w - rightMargin - btnRunWidth - btnGap - btnRestoreWidth - btnGap - btnContextWidth - btnGap - btnConfigWidth - btnGap - 24) + btnGap;
+            int btnContextLeft = btnConfigLeft + btnConfigWidth + btnGap;
+            int btnRestoreLeft = btnContextLeft + btnContextWidth + btnGap;
+            int tplBorderWidth = btnConfigLeft - tplBorderLeft - btnGap;
+
+           tplBorder.SetBounds(tplBorderLeft, btnRowY, tplBorderWidth, 40);
+           tplBox.SetBounds(4, 6, Math.Max(20, tplBorderWidth - resetWidth - 8), 28);
+           btnReset.SetBounds(tplBorderWidth - resetWidth - 4, 2, resetWidth, 32);
+
+           btnConfig.SetBounds(btnConfigLeft, btnRowY, btnConfigWidth, 36);
+           btnContext.SetBounds(btnContextLeft, btnRowY, btnContextWidth, 36);
+           btnRestoreCover.SetBounds(btnRestoreLeft, btnRowY, btnRestoreWidth, 36);
+           btnRun.SetBounds(w - rightMargin - btnRunWidth, btnRowY, btnRunWidth, 36);
+
+            int barW = bar.Width > 0 ? bar.Width : w;
+            versionStatus.Location = new Point(barW - versionStatus.PreferredWidth - 24, 3);
+        }
+
+
+        private void TitleBar_MouseDown(object sender, MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                ReleaseCapture();
+                SendMessage(base.Handle, 161, (IntPtr)2, IntPtr.Zero);
+            }
+        }
+
+
+        private void Cards_Scroll(object sender, ScrollEventArgs e)
+        {
+            int num = cardsPanel.VerticalScroll.Maximum - cardsPanel.ClientSize.Height + 1;
+            if (num < 0)
+            {
+                num = 0;
+            }
+            int value = cardsPanel.VerticalScroll.Value;
+            overlayTop.Level = ((num <= 0) ? 0f : Math.Min(1f, (float)value / 45f));
+            overlayBottom.Level = ((num <= 0) ? 0f : Math.Min(1f, (float)(num - value) / 45f));
+            cardsPanel.Invalidate();
+        }
+
+
+        private void DropZone_Paint(object sender, PaintEventArgs e)
+        {
+            int num = 5;
+            int num2 = 5;
+            int num3 = dropZone.Width - 5;
+            int num4 = dropZone.Height - 5;
+            using (Pen pen = new Pen(Theme.Gold, 1.4f))
+            {
+                pen.DashStyle = DashStyle.Dash;
+                e.Graphics.DrawLine(pen, num, num2, num3, num2);
+                e.Graphics.DrawLine(pen, num3, num2, num3, num4);
+                e.Graphics.DrawLine(pen, num3, num4, num, num4);
+                e.Graphics.DrawLine(pen, num, num4, num, num2);
+            }
+            using Brush brush = new SolidBrush(Theme.Dimmer);
+            StringFormat stringFormat = new StringFormat();
+            stringFormat.Alignment = StringAlignment.Center;
+            stringFormat.LineAlignment = StringAlignment.Center;
+            e.Graphics.DrawString("拖入文件或文件夹，或点击此处选择文件", new Font("Microsoft YaHei UI", 9.5f), brush, new RectangleF(10f, 5f, dropZone.Width - 20, dropZone.Height - 10), stringFormat);
+        }
+
+
+            private void DropZone_DragEnter(object sender, DragEventArgs e)
+            {
+                if (e.Data.GetDataPresent(DataFormats.FileDrop))
+                {
+                    e.Effect = DragDropEffects.Copy;
+                    dropZone.BackColor = Theme.Drop;
+                    dropZone.Invalidate();
+                }
+            }
+
+
+        private void DropZone_DragDrop(object sender, DragEventArgs e)
+        {
+            dropZone.BackColor = Theme.Drop;
+            dropZone.Invalidate();
+            string[] source = (string[])e.Data.GetData(DataFormats.FileDrop);
+            AddFiles(source.ToList());
+        }
+    }
+}

@@ -28,12 +28,33 @@ namespace VideoRename.Tests
         }
 
         [Fact]
-        public void BuildFrameExtractArgs_HighQuality_NoScale()
+        public void BuildFrameExtractArgs_NoScale_OmitsScaleFilter()
         {
             string args = FramePickForm.BuildFrameExtractArgs("test.mp4", "1.5", 0, 2);
 
             Assert.DoesNotContain("scale=", args);
             Assert.Contains("-vcodec png", args);
+        }
+
+        // 塞进视频文件里的封面统一用 JPEG（体积约 PNG 的 1/7，播放器通吃）。
+        // 拖动预览仍然是 PNG —— 两条路各管各的，别把预览也改成 JPEG。
+        [Fact]
+        public void BuildCoverJpegArgs_UsesJpegNotPng()
+        {
+            string args = FramePickForm.BuildCoverJpegArgs("test.mp4", "1.5");
+
+            Assert.Contains("-vcodec mjpeg", args);
+            Assert.Contains("format=yuvj420p", args);
+            Assert.Contains("-q:v 2", args);
+            Assert.DoesNotContain("png", args);
+        }
+
+        [Fact]
+        public void BuildCoverJpegArgs_UsesRequestedQuality()
+        {
+            string args = FramePickForm.BuildCoverJpegArgs("test.mp4", "1.5", 4);
+
+            Assert.Contains("-q:v 4", args);
         }
 
         [Theory]

@@ -5,7 +5,7 @@ namespace VideoRename
 {
     public static class RenameService
     {
-        public static RenameResult ProcessFile(string videoPath, string template, string coverPath = null)
+        public static RenameResult ProcessFile(string videoPath, string template, string coverPath = null, string ffprobeOverride = null, string ffmpegOverride = null)
         {
             if (string.IsNullOrWhiteSpace(videoPath))
             {
@@ -15,13 +15,13 @@ namespace VideoRename
 
             Logger.Info($"开始重命名：{Path.GetFileName(videoPath)} 模板={template} 封面={coverPath ?? "无"}");
 
-            if (coverPath != null && !Media.SetCover(videoPath, coverPath))
+            if (coverPath != null && !Media.SetCover(videoPath, coverPath, ffprobeOverride, ffmpegOverride))
             {
                 Logger.Warn($"封面替换失败：{Path.GetFileName(videoPath)} -> {ErrorMessages.Friendly(Media.LastError)}");
                 return new RenameResult { ok = false, msg = "封面替换失败: " + ErrorMessages.Friendly(Media.LastError) };
             }
 
-            string newName = Media.BuildNewName(videoPath, template, out string skipMsg);
+            string newName = Media.BuildNewName(videoPath, template, out string skipMsg, ffprobeOverride);
             if (string.IsNullOrWhiteSpace(newName))
             {
                 Logger.Warn($"重命名跳过：{Path.GetFileName(videoPath)} -> {skipMsg ?? "无法生成文件名"}");

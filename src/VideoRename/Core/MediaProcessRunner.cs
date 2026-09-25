@@ -37,9 +37,79 @@ namespace VideoRename
         }
     }
 
+    // 只为一件事存在：让测试能替换掉"真有子进程"这件事。
+    // 逻辑测试（改名、封面、模板、元数据）不该为了跑通而启动 ffmpeg —— 那既慢
+    // （每次一次 PowerShell/进程冷启动）又依赖外部脚本。
+    internal interface IMediaProcessRunner
+    {
+        MediaProcessResult Run(
+            string fileName,
+            string arguments,
+            TimeSpan timeout,
+            bool captureStandardOutput = true,
+            bool captureStandardError = false,
+            CancellationToken cancellationToken = default,
+            Action<Process> processStarted = null);
+
+        Task<MediaProcessResult> RunAsync(
+            string fileName,
+            string arguments,
+            TimeSpan timeout,
+            bool captureStandardOutput = true,
+            bool captureStandardError = false,
+            CancellationToken cancellationToken = default,
+            Action<Process> processStarted = null);
+    }
+
+    // 生产入口：调用方一律写 MediaProcessRunner.Run(...)，行为不变。
+    // 只有测试会替换 Current。
     internal static class MediaProcessRunner
     {
+        internal static IMediaProcessRunner Current { get; set; } = new RealMediaProcessRunner();
+
         public static MediaProcessResult Run(
+            string fileName,
+            string arguments,
+            TimeSpan timeout,
+            bool captureStandardOutput = true,
+            bool captureStandardError = false,
+            CancellationToken cancellationToken = default,
+            Action<Process> processStarted = null)
+        {
+            return Current.Run(
+                fileName,
+                arguments,
+                timeout,
+                captureStandardOutput,
+                captureStandardError,
+                cancellationToken,
+                processStarted);
+        }
+
+        public static Task<MediaProcessResult> RunAsync(
+            string fileName,
+            string arguments,
+            TimeSpan timeout,
+            bool captureStandardOutput = true,
+            bool captureStandardError = false,
+            CancellationToken cancellationToken = default,
+            Action<Process> processStarted = null)
+        {
+            return Current.RunAsync(
+                fileName,
+                arguments,
+                timeout,
+                captureStandardOutput,
+                captureStandardError,
+                cancellationToken,
+                processStarted);
+        }
+    }
+
+    // 真正的实现：起子进程、读输出、管超时与取消。
+    internal sealed class RealMediaProcessRunner : IMediaProcessRunner
+    {
+        public MediaProcessResult Run(
             string fileName,
             string arguments,
             TimeSpan timeout,
@@ -58,7 +128,7 @@ namespace VideoRename
                 processStarted).GetAwaiter().GetResult();
         }
 
-        public static async Task<MediaProcessResult> RunAsync(
+        public async Task<MediaProcessResult> RunAsync(
             string fileName,
             string arguments,
             TimeSpan timeout,

@@ -1,0 +1,123 @@
+using System;
+using System.Drawing;
+using System.Reflection;
+using System.Threading;
+using System.Windows.Forms;
+using Xunit;
+
+namespace VideoRename.Tests
+{
+    /// <summary>
+    /// 回归测试：图片卡片的缩略图上不许出现"播放"标记。
+    /// 缩略图是画出来的（CardControl.Thumb_Paint），没有别的办法断言它画了什么，
+    /// 所以这里把画法渲染到一张位图上，再数中心区域的像素。
+    /// </summary>
+    public class CardControlBadgeTests
+    {
+        private static void RunSta(Action body)
+        {
+            Exception failure = null;
+            var thread = new Thread(() =>
+            {
+                try { body(); }
+                catch (Exception ex) { failure = ex; }
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+
+            Assert.True(thread.Join(TimeSpan.FromSeconds(20)), "界面绘制测试超时");
+            if (failure != null) throw new Xunit.Sdk.XunitException(failure.ToString());
+        }
+
+        private static CardControl MakeCard(bool isImage)
+        {
+            var item = new VideoItem
+            {
+                path = isImage ? @"C:\no-such\cover.jpg" : @"C:\no-such\a.mkv",
+                name = isImage ? "cover.jpg" : "a.mkv",
+                isImage = isImage,
+                status = isImage ? "图片封面" : "待处理",
+                statusColor = Color.White
+            };
+            return new CardControl(item, null);
+        }
+
+        private static readonly BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance;
+
+        /// <summary>把缩略图面板画到黑底位图上，统计中心区域里的「亮像素」和「金色像素」。</summary>
+        private static void CountCenterPixels(CardControl card, out int bright, out int gold)
+        {
+            var thumb = (Panel)typeof(CardControl).GetField("thumb", Private).GetValue(card);
+            var paint = typeof(CardControl).GetMethod("Thumb_Paint", Private);
+            Rectangle rect = thumb.ClientRectangle;
+
+            using (var bmp = new Bitmap(rect.Width, rect.Height))
+            {
+                using (var g = Graphics.FromImage(bmp))
+                {
+                    g.Clear(Color.Black);
+                    paint.Invoke(card, new object[] { thumb, new PaintEventArgs(g, rect) });
+                }
+
+                // 只取中心区域：避开那圈金色边框，也避开四角
+                int x0 = rect.Width / 4, x1 = rect.Width * 3 / 4;
+                int y0 = rect.Height / 4, y1 = rect.Height * 3 / 4;
+                bright = 0;
+                gold = 0;
+                for (int y = y0; y < y1; y++)
+                {
+                    for (int x = x0; x < x1; x++)
+                    {
+                        Color c = bmp.GetPixel(x, y);
+                        if (c.R > 180 && c.G > 180 && c.B > 180) bright++;
+                        // Theme.Gold = (200,160,0)，灰度混合不会落进这个范围
+                        if (c.R > 180 && c.R < 225 && c.G > 140 && c.G < 185 && c.B < 45) gold++;
+                    }
+                }
+            }
+        }
+
+        private static bool FrameButtonVisible(CardControl card)
+        {
+            var field = (Control)typeof(CardControl).GetField("btnFrame", Private).GetValue(card);
+            return field.Visible;
+        }
+
+        [Fact]
+        public void ImageCard_Thumbnail_HasNoPlayBadge()
+        {
+            RunSta(() =>
+            {
+                CardControl card = MakeCard(isImage: true);
+                CountCenterPixels(card, out int bright, out int gold);
+
+                Assert.True(gold == 0, $"图片卡片的缩略图上出现了金色三角标（{gold} 个像素）");
+                Assert.True(bright == 0, $"图片卡片的缩略图上出现了亮的播放三角（{bright} 个像素）");
+            });
+        }
+
+        [Fact]
+        public void VideoCard_Thumbnail_StillHasPlayBadge()
+        {
+            RunSta(() =>
+            {
+                CardControl card = MakeCard(isImage: false);
+                CountCenterPixels(card, out int bright, out int gold);
+
+                // 反向断言：视频卡片的播放标必须还在，防止"一刀切全关掉"也算通过
+                Assert.True(bright > 0, "视频卡片上的播放三角标丢了");
+                Assert.True(gold == 0, "视频卡片不该用金色三角标");
+            });
+        }
+
+        [Fact]
+        public void ImageCard_HidesFramePickButton()
+        {
+            RunSta(() =>
+            {
+                Assert.False(FrameButtonVisible(MakeCard(isImage: true)), "图片卡片上不该显示「选帧封面」按钮");
+                Assert.True(FrameButtonVisible(MakeCard(isImage: false)), "视频卡片上必须有「选帧封面」按钮");
+            });
+        }
+    }
+}

@@ -8,6 +8,10 @@ namespace VideoRename
     {
         public static string LastError { get; private set; }
 
+        // 重试间隔。生产代码不动它（用调用方传的 delayMs）；
+        // 测试把它设成 1 毫秒，免得为一个"注定失败"（文件被锁）的用例白等十几秒。
+        internal static int? RetryDelayMsOverride { get; set; }
+
         public static bool IsLocked(string path)
         {
             try
@@ -25,10 +29,11 @@ namespace VideoRename
 
         public static bool ReplaceWithRetry(string source, string destination, int attempts = 15, int delayMs = 500)
         {
+            int delay = RetryDelayMsOverride ?? delayMs;
             Exception lastEx = null;
             for (int attempt = 0; attempt < attempts; attempt++)
             {
-                if (attempt > 0) Thread.Sleep(delayMs);
+                if (attempt > 0) Thread.Sleep(delay);
 
              try
              {

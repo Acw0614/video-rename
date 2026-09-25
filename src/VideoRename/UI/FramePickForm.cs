@@ -313,7 +313,7 @@ var timeInputPanel = new TableLayoutPanel
             };
             mainLayout.Controls.Add(picPreview, 0, 3);
             picPreview.Cursor = Cursors.Hand;
-            picPreview.Click += (s, e) => { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(videoPath) { UseShellExecute = true }); } catch { } };
+            picPreview.Click += (s, e) => { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(videoPath) { UseShellExecute = true }); } catch (Exception openEx) { Logger.Warn($"打开视频失败：{openEx.Message}"); } };
             var previewTip = new ToolTip();
             previewTip.SetToolTip(picPreview, "点击播放视频");
 
@@ -564,7 +564,7 @@ if (c is Label l) l.ForeColor = (l.ForeColor == Theme.Dim) ? Theme.Dim : Theme.T
                       picPreview.Image = new Bitmap(nearest);
                       old?.Dispose();
                   }
-                 catch { }
+                 catch (Exception thumbEx) { Logger.Warn($"预览图刷新失败：{thumbEx.Message}"); }
              });
          }
          else if (_lastPreviewBytes != null && _lastPreviewBytes.Length > 0)
@@ -583,12 +583,12 @@ if (c is Label l) l.ForeColor = (l.ForeColor == Theme.Dim) ? Theme.Dim : Theme.T
                                  picPreview.Image = new Bitmap(img);
                                  old?.Dispose();
                              }
-                             catch { }
+                             catch (Exception placeholderEx) { Logger.Warn($"占位预览刷新失败：{placeholderEx.Message}"); }
                          });
                      }
                  }
              }
-             catch { }
+             catch (Exception lastFrameEx) { Logger.Warn($"占位帧解码失败：{lastFrameEx.Message}"); }
          }
          else if (_draggingTrackBar)
          {
@@ -644,8 +644,9 @@ if (c is Label l) l.ForeColor = (l.ForeColor == Theme.Dim) ? Theme.Dim : Theme.T
                 catch (OperationCanceledException)
                 {
                 }
-                catch
+                catch (Exception previewEx)
                 {
+                    Logger.Warn($"预览帧任务异常：{previewEx.Message}");
                 }
             }, TaskScheduler.Default);
         }
@@ -726,7 +727,7 @@ private async Task PreviewFrameAsync(
 
                     _previewStatus = string.Empty;
                 }
-} catch { }
+} catch (Exception frameEx) { Logger.Warn($"预览帧生成失败：{frameEx.Message}"); }
                 finally
                 {
                     KillPreviewProcessIfCurrent(p);
@@ -801,6 +802,15 @@ private async Task PreviewFrameAsync(
             string threads = singleThread ? " -threads 1" : "";
             return $"-y -ss {secStr} -i \"{videoPath}\" -frames:v 1 -f image2pipe -vcodec png{filterArg}{threads} -q:v {quality} -";
         }
+
+        // 会被塞进视频文件当封面的那一帧统一用 JPEG：体积约是 PNG 的七分之一，
+        // 而且 MKV / MP4 与各类播放器都通吃。
+        // 拖动时的预览不走这里 —— 预览用 PNG（无损、不涉及 YUV 范围问题），且永远不会被写进文件。
+        // format=yuvj420p 是为了保证输出全范围 YUV；mjpeg 编码器要求这个。
+        internal static string BuildCoverJpegArgs(string videoPath, string secStr, int quality = 2)
+        {
+            return $"-y -ss {secStr} -i \"{videoPath}\" -frames:v 1 -f image2pipe -vcodec mjpeg -vf \"format=yuvj420p\" -q:v {quality} -";
+        }
         internal static double ClampSeekSeconds(double totalSeconds, double seek)
         {
             if (totalSeconds <= 0)
@@ -817,8 +827,8 @@ private async Task PreviewFrameAsync(
         {
             double clampedSec = ClampSeekSeconds(totalSeconds, sec);
             string secStr = clampedSec.ToString("0.###", CultureInfo.InvariantCulture);
-            // High quality: original resolution, q:v 2, pipe mode
-            string args = BuildFrameExtractArgs(videoPath, secStr, 0, 2);
+            // 原分辨率、最高质量，管道输出 JPEG（封面用）
+            string args = BuildCoverJpegArgs(videoPath, secStr);
             MediaProcessResult result = await MediaProcessRunner.RunAsync(
                 ffmpegPath,
                 args,

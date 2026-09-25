@@ -67,7 +67,8 @@ namespace VideoRename
             };
             thumb.Paint += Thumb_Paint;
             thumb.Click += delegate { cardControl.Play(owner); };
-            thumb.Cursor = Cursors.Hand;
+            // 图片点缩略图没有动作，别用手型/播放提示骗人
+            thumb.Cursor = item.isImage ? Cursors.Default : Cursors.Hand;
             base.Controls.Add(thumb);
             lblName = new Label
             {
@@ -119,11 +120,13 @@ namespace VideoRename
             btnRemove.Click += delegate { owner.RemoveCard(cardControl); };
             base.Controls.Add(btnRemove);
             base.Controls.Add(btnFrame);
+            // 图片不能选帧，这个按钮对它是死的，直接不显示
+            btnFrame.Visible = !item.isImage;
             AllowDrop = true;
             DragEnter += (s, e) => { if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy; };
             DragDrop += (s, e) => { string[] files = (string[])e.Data.GetData(DataFormats.FileDrop); owner.AddFiles(files.ToList()); };
             ToolTip toolTip = new ToolTip();
-            toolTip.SetToolTip(thumb, "点击播放视频");
+            toolTip.SetToolTip(thumb, item.isImage ? "封面图片" : "点击播放视频");
             toolTip.SetToolTip(btnFrame, "点击选取视频帧作为封面");
             toolTip.SetToolTip(btnRemove, "点击移除此项");
             base.Resize += delegate { LayoutButtons(); };
@@ -291,7 +294,9 @@ namespace VideoRename
                 btnFrame.Size = new Size(buttonWidth, btnH);
                 btnRemove.Size = new Size(buttonWidth, btnH);
                 btnFrame.Location = new Point(w - rightMargin - buttonWidth, 16);
-                btnRemove.Location = new Point(w - rightMargin - buttonWidth, btnFrame.Bottom + gap);
+                // 图片卡片只有「移除」，让它顶到缩略图上沿对齐，不留空档
+                int removeTop = Item.isImage ? 16 : btnFrame.Bottom + gap;
+                btnRemove.Location = new Point(w - rightMargin - buttonWidth, removeTop);
                 int btnW = buttonWidth;
                 int labelW = Math.Max(80, w - 152 - btnW - 24);
                 if (lblName != null) lblName.Width = labelW;
@@ -320,14 +325,10 @@ namespace VideoRename
             }
             int n5 = rect.X + rect.Width / 2;
             int n6 = rect.Y + rect.Height / 2;
+            // 图片不是视频：不画播放三角标（点缩略图也没有播放动作，画了就是个假按钮）
             if (Item.isImage)
             {
-                using (SolidBrush brush = new SolidBrush(Theme.Gold))
-                {
-                    PointF[] pts = { new PointF(n5 - 6, n6 - 10), new PointF(n5 - 6, n6 + 10), new PointF(n5 + 10, n6) };
-                    g.FillPolygon(brush, pts);
-                    return;
-                }
+                return;
             }
             int n7 = Math.Min(rect.Width, rect.Height) / 4;
             using (SolidBrush brush2 = new SolidBrush(Color.FromArgb(150, 0, 0, 0)))

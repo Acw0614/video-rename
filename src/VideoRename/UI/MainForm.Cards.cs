@@ -1,0 +1,357 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Microsoft.Win32;
+using VideoRename;
+
+namespace VideoRename
+{
+    internal partial class MainForm : Form
+    {
+
+        private void OpenImportDialog()
+        {
+            using FileOrFolderPicker fileOrFolderPicker = new FileOrFolderPicker();
+            if (fileOrFolderPicker.ShowDialog(base.Handle) && fileOrFolderPicker.Paths.Count > 0)
+            {
+                int count = items.Count;
+                AddFiles(fileOrFolderPicker.Paths);
+                int num = items.Count - count;
+                SetStatus((num > 0) ? $"已添加 {num} 个文件，点开始处理执行" : "所选内容中没有可处理的视频或图片", (num > 0) ? Theme.Text : Theme.Err);
+            }
+        }
+
+
+        private void OpenFolderImportDialog()
+        {
+            using FileOrFolderPicker fileOrFolderPicker = new FileOrFolderPicker();
+            if (fileOrFolderPicker.ShowFolderDialog(base.Handle) && fileOrFolderPicker.Paths.Count > 0)
+            {
+                int count = items.Count;
+                AddFiles(fileOrFolderPicker.Paths);
+                int num = items.Count - count;
+                SetStatus((num > 0) ? $"已添加 {num} 个文件，点开始处理执行" : "所选内容中没有可处理的视频或图片", (num > 0) ? Theme.Text : Theme.Err);
+            }
+        }
+
+
+        internal void AddFiles(List<string> paths)
+        {
+            List<string> list = new List<string>();
+            List<string> list2 = new List<string>();
+            foreach (string path in paths)
+            {
+                string value = Path.GetExtension(path).ToLower();
+                if (Directory.Exists(path))
+                {
+                    foreach (string item5 in Directory.EnumerateFiles(path, "*.*", SearchOption.TopDirectoryOnly))
+                    {
+                        value = Path.GetExtension(item5).ToLower();
+                        if (Media.VIDEO_EXT.Contains(value))
+                        {
+                            list.Add(item5);
+                        }
+                        else if (Media.IMAGE_EXT.Contains(value))
+                        {
+                            list2.Add(item5);
+                        }
+                    }
+                }
+                else if (Media.VIDEO_EXT.Contains(value))
+                {
+                    list.Add(path);
+                }
+                else if (Media.IMAGE_EXT.Contains(value))
+                {
+                    list2.Add(path);
+                }
+            }
+            string selectedCover = null;
+            if (list2.Count > 1)
+            {
+                using SelectCoverForm selectCoverForm = new SelectCoverForm(list2);
+                if (selectCoverForm.ShowDialog(this) == DialogResult.OK)
+                {
+                    selectedCover = selectCoverForm.SelectedPath;
+                }
+            }
+            else if (list2.Count == 1)
+            {
+                selectedCover = list2[0];
+            }
+
+            int insertIndex = 0;
+            if (items.Count > 0 && items[0].isImage)
+            {
+                insertIndex = 1;
+            }
+
+            foreach (string h in list)
+            {
+                List<VideoItem> source = items;
+                Func<VideoItem, bool> predicate = (VideoItem it) => it.path == h;
+                if (!source.Any(predicate))
+                {
+                    VideoItem videoItem = new VideoItem();
+                    videoItem.path = h;
+                    videoItem.name = Path.GetFileName(h);
+                    videoItem.isImage = false;
+                    videoItem.status = "待处理";
+                    videoItem.statusColor = Theme.Dim;
+                    VideoItem item = videoItem;
+                    items.Insert(insertIndex, item);
+                    CardControl item2 = new CardControl(item, this);
+                    cards.Insert(insertIndex, item2);
+                    insertIndex++;
+                }
+            }
+            if (selectedCover != null && !items.Any((VideoItem it) => it.path == selectedCover))
+            {
+                VideoItem videoItem2 = new VideoItem();
+                videoItem2.path = selectedCover;
+                videoItem2.name = Path.GetFileName(selectedCover);
+                videoItem2.isImage = true;
+                videoItem2.status = "图片封面";
+                videoItem2.statusColor = Theme.Gold;
+                VideoItem item3 = videoItem2;
+                items.Insert(0, item3);
+                CardControl item4 = new CardControl(item3, this);
+                cards.Insert(0, item4);
+            }
+            LayoutCards();
+            UpdateRunButton();
+            foreach (CardControl card in cards)
+            {
+                if (!card.ThumbStarted)
+                {
+                    card.ThumbStarted = true;
+                    StartThumb(card.Item, card);
+                }
+            }
+        }
+
+
+        private void StartThumb(VideoItem item, CardControl card)
+        {
+            if (item.isImage)
+            {
+                try
+                {
+                    card.SetThumb(LoadImageFile(item.path));
+                    return;
+                }
+                catch
+                {
+                    return;
+                }
+            }
+            string ffmpeg = Media.FindTool("ffmpeg.exe");
+            if (ffmpeg == null)
+            {
+                return;
+            }
+
+            // 缩略图不落盘缓存。旧实现的缓存键是「完整路径 + 文件大小」，而本程序的主要动作
+            // 就是改名 —— 名字一变键就变，旧条目永远不可能再命中，只会在 %TEMP% 里一直堆积。
+            // 每张卡片本来就只生成一次，直接现抽即可。
+            _ = Task.Run(() =>
+            {
+                string tmp = Path.Combine(Path.GetTempPath(), $"vthumb_{Guid.NewGuid():N}.jpg");
+                try
+                {
+                    string videoPath = item.path;
+                    if (!File.Exists(videoPath))
+                    {
+                        Logger.Warn($"缩略图跳过：源文件不存在 -> {videoPath}");
+                        return;
+                    }
+
+                    string ffprobe = Media.FindTool("ffprobe.exe");
+                    int coverIndex = ((ffprobe != null) ? Media.FindCoverStreamIndex(ffprobe, videoPath) : (-1));
+                    bool ok = false;
+                    if (coverIndex >= 0)
+                    {
+                        string coverArgs = $"-y -i \"{videoPath}\" -map 0:{coverIndex} -frames:v 1 -update 1 -vf \"scale=240:-2\" -q:v 5 \"{tmp}\"";
+                        ok = CreateThumbnailFile(ffmpeg, coverArgs, tmp);
+                    }
+
+                    if (!ok)
+                    {
+                        string frameArgs = $"-y -ss 0.8 -i \"{videoPath}\" -frames:v 1 -update 1 -vf \"scale=240:-2\" -q:v 5 \"{tmp}\"";
+                        ok = CreateThumbnailFile(ffmpeg, frameArgs, tmp);
+                    }
+
+                    if (ok && File.Exists(tmp))
+                    {
+                        Image img = LoadImageFile(tmp);
+                        if (!UiThread.InvokeAsync(card, delegate
+                        {
+                            card.SetThumb(img);
+                        }))
+                        {
+                            card.SetThumb(img);
+                        }
+                    }
+                    else if (!ok)
+                    {
+                        Logger.Warn($"缩略图生成失败：{item.path}");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn($"缩略图生成失败：{item.path} -> {ex.Message}");
+                }
+                finally
+                {
+                    try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                }
+            });
+        }
+
+
+        private bool CreateThumbnailFile(string ffmpeg, string arguments, string tmp)
+        {
+            MediaProcessResult result = MediaProcessRunner.Run(
+                ffmpeg,
+                arguments,
+                TimeSpan.FromSeconds(8),
+                captureStandardOutput: false,
+                captureStandardError: true);
+            if (result.TimedOut || result.Canceled)
+            {
+                return false;
+            }
+            if (result.ExitCode != 0)
+            {
+                Logger.Warn($"缩略图 ffmpeg 失败：{Path.GetFileName(tmp)} code={result.ExitCode} stderr={ErrorMessages.Friendly(result.StandardError)}");
+                return false;
+            }
+            return File.Exists(tmp) && new FileInfo(tmp).Length > 0;
+        }
+
+
+        private static Image LoadImageFile(string path)
+        {
+            if (!File.Exists(path) || new FileInfo(path).Length == 0)
+            {
+                throw new IOException("缩略图文件不存在或为空");
+            }
+            using (FileStream fs = File.OpenRead(path))
+            using (MemoryStream ms = new MemoryStream())
+            {
+                fs.CopyTo(ms);
+                ms.Position = 0;
+                using (Image tmp = Image.FromStream(ms, true, false))
+                {
+                    return new Bitmap(tmp);
+                }
+            }
+        }
+
+
+        public void RemoveCard(CardControl card)
+        {
+            ProcessTracker.KillAllTracked();
+            items.Remove(card.Item);
+            cards.Remove(card);
+            cardsPanel.Controls.Remove(card);
+            LayoutCards();
+            UpdateRunButton();
+        }
+
+
+        private void ClearCardList()
+        {
+            ProcessTracker.KillAllTracked();
+            cardsPanel.SuspendLayout();
+            cardsPanel.Controls.Clear();
+            cards.Clear();
+            items.Clear();
+            cardsPanel.ResumeLayout(true);
+            LayoutCards();
+            UpdateRunButton();
+            SetStatus("已清空视频列表", Theme.Gold);
+        }
+
+
+      private void LayoutCards()
+      {
+          cardsPanel.SuspendLayout();
+          cardsPanel.Controls.Clear();
+            const int fixedCardWidth = 800;
+            int cardWidth = Math.Min(fixedCardWidth, cardsPanel.ClientSize.Width);
+            int x = Math.Max(0, (cardsPanel.ClientSize.Width - cardWidth) / 2);
+           int y = 0;
+            foreach (CardControl card in cards)
+            {
+                card.SetBounds(x, y, cardWidth, 100);
+                y += 112;
+                cardsPanel.Controls.Add(card);
+            }
+            cardsPanel.AutoScrollMinSize = new Size(0, Math.Max(0, y + 4));
+            cardsPanel.ResumeLayout(true);
+            cardsPanel.Invalidate();
+        }
+
+
+        private void UpdateRunButton()
+        {
+            int num = items.Count((VideoItem it) => !it.isImage);
+            btnRun.Text = ((num == 0) ? "开始处理" : $"开始处理 {num} 个视频");
+            if (items.Any((VideoItem it) => !it.isImage && it.status == "待处理"))
+            {
+                SetStatus("就绪", Theme.Dim);
+            }
+        }
+
+
+        private void UpdateStatus(VideoItem v, string msg, Color c)
+        {
+            try
+            {
+                UiThread.InvokeAsync(this, delegate
+                {
+                    v.status = msg;
+                    v.statusColor = c;
+                    foreach (CardControl card in cards)
+                    {
+                        if (card.Item == v)
+                        {
+                            card.RefreshMeta(); card.Refresh();
+                        }
+                    }
+                });
+            }
+            catch (Exception statusEx)
+            {
+                Logger.Warn($"状态刷新失败：{statusEx.Message}");
+            }
+        }
+
+
+        private void SetRunButtonState(bool running, string text = "开始处理")
+        {
+            try
+            {
+                UiThread.InvokeAsync(this, delegate
+                {
+                    btnRun.Enabled = !running;
+                    btnRun.Text = (running ? "处理中..." : text);
+                });
+            }
+            catch (Exception buttonEx)
+            {
+                Logger.Warn($"按钮状态刷新失败：{buttonEx.Message}");
+            }
+        }
+    }
+}
