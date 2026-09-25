@@ -118,6 +118,26 @@ namespace VideoRename.Tests
         }
 
         [Fact]
+        public void SetCover_MkvWithExistingPngCover_UsesAttachAndSucceeds()
+        {
+            using (var tools = new TestTools())
+            {
+                // MKV with av1 main video + aac audio + png cover stream (attached_pic=0)
+                string video = tools.WriteVideo("existing_cover.mkv", tools.StreamJson(
+                    StreamSpec.Video(0, "av1", 1920, 1080),
+                    StreamSpec.Audio(1, "aac"),
+                    StreamSpec.Video(2, "png", 1920, 1080)));
+                string image = tools.WriteImage("cover.jpg");
+
+                Assert.True(Media.SetCover(video, image, tools.Ffprobe, tools.Ffmpeg));
+
+                string log = File.ReadAllText(tools.FfmpegLog);
+                Assert.Contains("-attach", log);
+                Assert.DoesNotContain("-disposition", log);
+            }
+        }
+
+        [Fact]
         public void SetCover_FfmpegFailure_ReturnsFalse()
         {
             using (var tools = new TestTools(failFfmpeg: true))

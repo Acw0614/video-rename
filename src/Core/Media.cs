@@ -110,7 +110,7 @@ namespace VideoRename
             }
             try
             {
-                MediaProcessResult result = MediaProcessRunner.Run(ffmpeg, args, TimeSpan.FromMinutes(30), captureStandardError: true);
+                MediaProcessResult result = MediaProcessRunner.Run(ffmpeg, args, TimeSpan.FromMinutes(30), captureStandardOutput: false, captureStandardError: true);
                 if (result.TimedOut)
                 {
                     TryDeleteFile(tmp);
