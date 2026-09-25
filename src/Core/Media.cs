@@ -96,10 +96,8 @@ namespace VideoRename
             string args;
             if (ext == ".mkv")
             {
-                // MKV uses attachments for cover art, not stream disposition
-                string mapArgs = GetStreamMappingArgs(ffprobe, video, out _);
-                if (mapArgs == null) { LastError = "无法解析视频流信息，封面写入已取消"; return false; }
-                args = string.Format("-y -fflags +genpts -i \"{0}\" {1} -c copy -attach \"{2}\" -metadata:s:t mimetype=image/jpeg -metadata:s:t filename=cover.jpg \"{3}\"", video, mapArgs, image, tmp);
+                // MKV uses -attach for cover art; no image input or -map 1:v:0 needed
+                args = string.Format("-y -fflags +genpts -i \"{0}\" -c copy -attach \"{1}\" -metadata:s:t mimetype=image/jpeg -metadata:s:t filename=cover.jpg \"{2}\"", video, image, tmp);
             }
             else
             {
@@ -108,9 +106,11 @@ namespace VideoRename
                 if (mapArgs == null) { LastError = "无法解析视频流信息，封面写入已取消"; return false; }
                 args = string.Format("-y -fflags +genpts -i \"{0}\" -i \"{1}\" {2} -c copy -disposition:v:{3} attached_pic \"{4}\"", video, image, mapArgs, newCoverIndex, tmp);
             }
+            Logger.Info($"SetCover: ext={ext} video={video} image={image} args={args}");
             try
             {
                 MediaProcessResult result = MediaProcessRunner.Run(ffmpeg, args, TimeSpan.FromMinutes(30), captureStandardOutput: false, captureStandardError: true);
+                Logger.Info($"SetCover: exit={result.ExitCode} timedOut={result.TimedOut} canceled={result.Canceled} stderr={result.StandardError}");
                 if (result.TimedOut)
                 {
                     TryDeleteFile(tmp);
@@ -130,12 +130,14 @@ namespace VideoRename
                     LastError = $"ffmpeg未生成输出文件 (视频存在={File.Exists(video)} 图片存在={File.Exists(image)})";
                     return false;
                 }
+                Logger.Info($"SetCover: tmp exists={File.Exists(tmp)} size={new FileInfo(tmp).Length}");
                 if (!FileOperations.ReplaceWithRetry(tmp, video, 20, 750))
                 {
                     try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
                     LastError = $"文件替换失败: {ErrorMessages.Friendly(FileOperations.LastError)}";
                     return false;
                 }
+                Logger.Info($"SetCover: success");
                 LastError = null;
                 return true;
             }

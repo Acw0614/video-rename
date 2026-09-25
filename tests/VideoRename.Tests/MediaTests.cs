@@ -134,6 +134,10 @@ namespace VideoRename.Tests
                 string log = File.ReadAllText(tools.FfmpegLog);
                 Assert.Contains("-attach", log);
                 Assert.DoesNotContain("-disposition", log);
+                Assert.DoesNotContain("-map 1:v:0", log);
+                // MKV mode: only one -i for the video input, no -i for the image
+                string beforeAttach = log.Split("-attach")[0];
+                Assert.Equal(1, beforeAttach.Split("-i").Length - 1);
             }
         }
 
