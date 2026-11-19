@@ -331,14 +331,61 @@ namespace VideoRename
 
         internal void AdjustCurrentSegment(int direction, int step)
         {
-            int start = SegmentStarts[currentSegment];
-            int length = SegmentLengths[currentSegment];
-            if (!int.TryParse(Text.Substring(start, length), out int value)) return;
+            if (!TryReadSegment(currentSegment, out int value)) return;
 
-            value = Math.Max(0, Math.Min(value + direction * step, SegmentMaxValues[currentSegment]));
-            ReplaceSegment(currentSegment, value.ToString($"D{length}"));
+            SplitCarry(value, value + direction * step, currentSegment, out int kept, out int carry);
+            ReplaceSegment(currentSegment, kept.ToString($"D{SegmentLengths[currentSegment]}"));
+            if (carry != 0) ApplyCarry(currentSegment, carry);
+
             RaiseValueChanged();
             Invalidate();
+        }
+
+        // 进位/借位逐级向上传播，保证结果永远是合法时间：
+        // 秒 59 进位会让分 +1，分 59 再让时 +1；时段的进位溢出直接丢弃（99 +1 → 00）。
+        private void ApplyCarry(int segment, int carry)
+        {
+            for (int index = segment - 1; index >= 0 && carry != 0; index--)
+            {
+                if (!TryReadSegment(index, out int value)) return;
+
+                SplitCarry(value, value + carry, index, out int kept, out carry);
+                ReplaceSegment(index, kept.ToString($"D{SegmentLengths[index]}"));
+            }
+        }
+
+        // 把 total 拆成"留在本段的值"和"进给上一段的量"。
+        // 关键：本段**已经顶到上限**时，再加就整格归零并向上进 1 —— 步长多大都一样。
+        // （毫秒 999 按 ↑ 或 Ctrl+↑(+100) 都是 000 且 秒 +1，而不是留下 99。）
+        // 其余情况按数值加减，越界部分用取模/借位消化，例如 950+100 → 050 且 秒 +1。
+        private static void SplitCarry(int value, int total, int segment, out int kept, out int carry)
+        {
+            int max = SegmentMaxValues[segment];
+
+            if (value == max && total > max)
+            {
+                kept = 0;
+                carry = 1;
+                return;
+            }
+
+            int span = max + 1;
+            carry = total / span;
+            kept = total % span;
+            if (kept < 0)
+            {
+                kept += span;
+                carry--;
+            }
+        }
+
+        private bool TryReadSegment(int segment, out int value)
+        {
+            string text = Text;
+            if (text.Length != 12) text = "00:00:00.000";
+            return int.TryParse(
+                text.Substring(SegmentStarts[segment], SegmentLengths[segment]),
+                out value);
         }
 
         private int StepForKey(bool shift)

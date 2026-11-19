@@ -46,11 +46,24 @@ namespace VideoRename
             Logger.Info($"静默处理：视频 {videos.Count} 个，图片 {images.Count} 个，封面={cover ?? "无"}，模板={config.NameTemplate}");
 
             int ok = 0, fail = 0;
+            // 封面图如果正好是某个视频的同名附属文件，会在改名时被搬走；
+            // 后面的视频拿旧路径 SetCover 就会失败，所以每次都要先按"旧→新"清单解析一次。
+            var movedSidecars = new List<KeyValuePair<string, string>>();
             for (int i = 0; i < videos.Count; i++)
             {
-                RenameResult result = RenameService.ProcessFile(videos[i], config.NameTemplate, cover);
+                string effectiveCover = SidecarFiles.ResolvePath(movedSidecars, cover);
+                RenameResult result = RenameService.ProcessFile(videos[i], config.NameTemplate, effectiveCover);
+                if (result.movedSidecars != null) movedSidecars.AddRange(result.movedSidecars);
                 if (result.ok) ok++;
                 else fail++;
+            }
+            // 默认封面路径可能被搬走了，同步回配置，否则下次启动设置里的封面会失效
+            string resolvedDefault = SidecarFiles.ResolvePath(movedSidecars, config.CoverImage);
+            if (!string.Equals(resolvedDefault, config.CoverImage, System.StringComparison.OrdinalIgnoreCase))
+            {
+                config.CoverImage = resolvedDefault;
+                config.Save();
+                Logger.Info($"静默处理：默认封面路径已随附属文件改名 -> {resolvedDefault}");
             }
             Logger.Info($"静默处理完成：成功 {ok}，失败 {fail}");
             return ok > 0 ? 0 : 1;

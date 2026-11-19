@@ -132,9 +132,16 @@ namespace VideoRename
             layout.SetColumnSpan(lbl2, 2);
 
             // Row 4: Cover input (click to browse) + Clear button
+            // 保存的封面可能早就被删掉/移走了。运行时两处入口（MainForm.Run / SilentRunner）
+            // 都是靠 File.Exists 兜底的，所以这里也要按同一口径显示：文件不在了就当没设过，
+            // 否则用户会以为那个封面还在生效，而实际上根本不会被应用。
+            string coverToShow = currentCover ?? string.Empty;
+            bool coverFileMissing = coverToShow.Length > 0 && !File.Exists(coverToShow);
+            if (coverFileMissing) coverToShow = string.Empty;
+
             txtCover = new TextBox
           {
-              Text = currentCover,
+              Text = coverToShow,
                 Dock = DockStyle.Fill,
                 AutoSize = false,
                 MinimumSize = new Size(0, 38),
@@ -144,6 +151,8 @@ namespace VideoRename
                BorderStyle = BorderStyle.FixedSingle,
                Margin = new Padding(0, 3, 8, 3)
            };
+            if (coverFileMissing)
+                txtCover.PlaceholderText = "原封面文件已不存在，已清空";
             // Click on cover textbox to open file dialog
             txtCover.Click += (s, e) => {
                 using (OpenFileDialog ofd = new OpenFileDialog { Filter = "图片文件|*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.gif", Title = "选择默认封面图片" }) {

@@ -40,6 +40,18 @@ namespace VideoRename
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            // UI 线程异常默认弹系统的 ThreadExceptionDialog（继续/退出）。
+            // 这里接管：记日志后继续运行，避免预览这类非致命 GDI+ 小问题打断整个程序。
+            // 非致命异常会被记录到 VideoRename.log，便于后续排查。
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += (s, e) =>
+            {
+                try
+                {
+                    Logger.Warn($"UI线程异常（已忽略，继续运行）：{e.Exception.GetType().Name}：{e.Exception.Message}\n{e.Exception.StackTrace}");
+                }
+                catch { }
+            };
             AppDomain.CurrentDomain.UnhandledException += (s, e) =>
             {
                 var ex = e.ExceptionObject as Exception;

@@ -10,6 +10,11 @@ namespace VideoRename
         public string CoverImage { get; set; } = "";
         public bool DarkMode { get; set; } = false;
 
+        // 主窗口上次关闭时的位置（null = 没记过，本次居中显示）。
+        public int? WindowX { get; set; }
+        public int? WindowY { get; set; }
+        public bool WindowMaximized { get; set; }
+
         private const string CONFIG_FILE = "config.json";
 
         internal static string ConfigPath => Path.Combine(AppContext.BaseDirectory, CONFIG_FILE);

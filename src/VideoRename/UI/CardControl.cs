@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -98,7 +98,7 @@ namespace VideoRename
                 Size = new Size(240, 24)
             };
             base.Controls.Add(lblName);
-            lblName.DoubleClick += (s, e) => StartEditName();
+            lblName.DoubleClick += (s, e) => StartEditName(owner);
             base.Controls.Add(lblMeta);
             base.Controls.Add(lblStatus);
             btnFrame = new GhostButton(true)
@@ -134,13 +134,16 @@ namespace VideoRename
         }
 
         private TextBox editNameBox;
-        private void StartEditName()
+        private void StartEditName(MainForm owner)
         {
             if (Item.isImage) return;
             if (editNameBox != null && editNameBox.Visible) return;
             editNameBox = new TextBox
             {
-                Text = Item.name,
+                // 只编辑主名：扩展名不进框、不可改——与资源管理器 F2 行为一致。
+                // 之前预填完整文件名，用户保留 .mp4 提交会拼出 t1.mp4.mp4（双扩展名），
+                // 再处理一次就累积出双【】——用户报的误会正是从这里来的
+                Text = Path.GetFileNameWithoutExtension(Item.name),
                 Font = lblName.Font,
                 ForeColor = lblName.ForeColor,
                 BackColor = Color.White,
@@ -152,39 +155,77 @@ namespace VideoRename
             editNameBox.KeyDown += (s, e) =>
             {
                 if (e.KeyCode == Keys.Enter)
-                { e.SuppressKeyPress = true; CommitRename(); }
+                { e.SuppressKeyPress = true; CommitRename(owner); }
                 else if (e.KeyCode == Keys.Escape)
                 { editNameBox.Visible = false; base.Controls.Remove(editNameBox); editNameBox.Dispose(); editNameBox = null; }
             };
-            editNameBox.LostFocus += (s, e) => CommitRename();
+            editNameBox.LostFocus += (s, e) => CommitRename(owner);
             base.Controls.Add(editNameBox);
             editNameBox.Focus();
             editNameBox.SelectAll();
             lblName.Visible = false;
         }
 
-        private void CommitRename()
+        private void CommitRename(MainForm owner)
         {
             if (editNameBox == null || !editNameBox.Visible) return;
-            string newName = editNameBox.Text.Trim();
+            string newBase = editNameBox.Text.Trim();   // 框里只有主名，扩展名不参与编辑
             editNameBox.Visible = false;
             base.Controls.Remove(editNameBox);
             editNameBox.Dispose();
             editNameBox = null;
             lblName.Visible = true;
-            if (string.IsNullOrEmpty(newName) || newName == Item.name) return;
+            string oldBase = Path.GetFileNameWithoutExtension(Item.name);
+            if (string.IsNullOrEmpty(newBase) || newBase == oldBase) return;
             try
             {
                 string dir = Path.GetDirectoryName(Item.path);
                 string ext = Path.GetExtension(Item.path);
-                string newPath = Path.Combine(dir, newName + ext);
+                // 兜底：用户仍可能把完整文件名（含扩展名）粘贴进框里，不重复拼扩展名
+                string newFileName;
+                if (newBase.EndsWith(ext, StringComparison.OrdinalIgnoreCase))
+                    newFileName = newBase;
+                else
+                    newFileName = newBase + ext;
+                string newPath = Path.Combine(dir, newFileName);
                 if (File.Exists(newPath)) return;
-                File.Move(Item.path, newPath);
+                string oldPath = Item.path;
+                File.Move(oldPath, newPath);
                 Item.path = newPath;
-                Item.name = newName;
-                lblName.Text = newName;
+                Item.name = newFileName;
+                lblName.Text = newFileName;
+
+                // 附属文件单独一层 try：此时改名已经成功，
+                // 混进外层 catch 会记成"卡片改名失败"，把日志指错方向。
+                // 只有视频卡片带走同名附属文件（书签/字幕/图片）；
+                // 图片卡片不能再拖别的同名文件改名，否则两个同名实体会互相拉扯。
+                if (!Item.isImage)
+                {
+                    try
+                    {
+                        // attempts: 1 —— 这里跑在 UI 线程，重试的等待会冻住界面，
+                        // 而被占用的文件也不会在这几百毫秒里放开。
+                        SidecarMoveResult side = SidecarFiles.MoveAlong(oldPath, newPath, attempts: 1);
+                        if (side.Issues.Count > 0)
+                        {
+                            owner.UpdateStatus(Item, $"附属文件未跟随：{string.Join("、", side.Issues)}", Theme.Gold);
+                        }
+                        if (side.Moved.Count > 0)
+                        {
+                            owner.SyncSidecarReferences(side.Moved);
+                        }
+                    }
+                    catch (Exception sideEx)
+                    {
+                        Logger.Warn($"卡片改名后附属文件处理异常：{sideEx.Message}");
+                    }
+                }
             }
-            catch { }
+            catch (Exception renameEx)
+            {
+                // 原来是空 catch：改名没成功时用户只会看到"点了没反应"
+                Logger.Warn($"卡片改名失败：{Path.GetFileName(Item.path)} -> {renameEx.Message}");
+            }
         }
 
         private void Play(MainForm owner)

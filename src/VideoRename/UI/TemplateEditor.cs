@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Drawing;
@@ -17,10 +17,9 @@ namespace VideoRename
         private System.Windows.Forms.Timer caretTimer;
         private bool caretVisible = true;
 
-        private static readonly string[] FieldLabels =
-        {
-            "清晰度P", "清晰度等级", "大小", "时长", "年月日"
-        };
+        // 字段清单唯一真相源是 TemplateTokens.Fields（经 GetFieldLabels）。
+        // 这里曾经硬编码一份，与 Fields 各说各话——新增字段（如帧数）会在菜单出现却进不了编辑器
+        private static readonly string[] FieldLabels = TemplateTokens.GetFieldLabels();
 
         public TemplateEditor()
         {

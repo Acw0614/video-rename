@@ -247,7 +247,7 @@ namespace VideoRename
 
            btnRestoreCover = new Button
            {
-               Text = "删除封面",
+               Text = "重置封面",
                FlatStyle = FlatStyle.Flat,
                BackColor = Theme.Panel,
                ForeColor = Theme.Text,
@@ -258,7 +258,7 @@ namespace VideoRename
            btnRestoreCover.FlatAppearance.BorderColor = Theme.Border;
            btnRestoreCover.Click += delegate
            {
-               if (MessageBox.Show("确定要删除所有视频的封面吗？", "淮 · Video Rename", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+               if (MessageBox.Show("确定要将所有视频的封面重置为视频画面吗？", "淮 · Video Rename", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                {
                    RestoreAllCovers();
                }
@@ -369,7 +369,7 @@ namespace VideoRename
             tt = new ToolTip();
             tt.SetToolTip(btnRun, "开始处理：重命名所有视频并写入封面");
             tt.SetToolTip(btnImportFolder, "导入文件夹中的全部视频");
-             tt.SetToolTip(btnRestoreCover, "删除封面：提取首帧作为封面并清除旧封面");
+             tt.SetToolTip(btnRestoreCover, "重置封面：提取视频画面作为新封面并清除旧封面");
             tt.SetToolTip(darkBtn, "切换夜间模式");
             tt.SetToolTip(btnContext, "清空视频列表");
             tt.SetToolTip(btnConfig, "打开模板设置：自定义封面与重命名模板（拖视频到程序图标上即按此配置处理）");

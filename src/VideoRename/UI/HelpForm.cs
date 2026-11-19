@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -38,18 +38,21 @@ namespace VideoRename
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48F));
 
-            var pnl = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Panel, Padding = new Padding(8, 4, 16, 4) };
+            // Name 供测试定位正文面板（断言滚动范围覆盖到最后一行）
+            // Name 供测试定位正文面板（断言滚动范围覆盖到最后一行）
+            var pnl = new Panel { Name = "pnlHelpBody", Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Panel, Padding = new Padding(8, 4, 16, 4) };
 
             var sections = new[]
             {
                 new { Title = "基本操作", Body = "1. 拖入视频文件或文件夹到导入窗口\n2. 如需封面，可拖入一张图片或为每个视频选帧\n3. 底部模板栏可自定义命名格式，点\"字段\"按钮插入命名内容\n4. 点\"开始处理\"重命名所有视频" },
                 new { Title = "选帧封面", Body = "- 视频卡片点击\"选帧封面\"打开选帧窗口\n- 拖动滑轨或输入时间定位帧，实时预览\n- 点击预览图可用默认播放器播放视频\n- 按确定写入封面，按 Esc 退出\n- 键盘操作见下方\"快捷键\"" },
-                new { Title = "删除封面", Body = "- 底部\"删除封面\"按钮：为所有视频提取首帧作为封面\n- 同时清除旧的封面流，解决封面不一致问题" },
-                new { Title = "命名字段", Body = "大小        文件大小（如 12.3MB）\n清晰度 P    清晰度 P（如 1080p、1440p）\n清晰度等级  清晰度等级（如 FHD、QHD、4K）\n时长        时长（如 1h2m3s）\n年月日      年月日（如 20260913）\n\n默认格式：【大小 - 清晰度 P-时长】\n例如：【1.1GB-1440p-5m12s】" },
-                new { Title = "右键菜单", Body = "点\"右键菜单\"按钮将视频重命名加入文件夹/视频右键菜单\n在文件夹/视频上右键即可批量处理" },
-                new { Title = "工具依赖", Body = "- ffprobe.exe：读取视频信息（分辨率、时长、内嵌封面）\n- ffmpeg.exe：提取帧、写入封面\n请将工具放在程序同目录下" },
+                new { Title = "重置封面", Body = "- 底部\"重置封面\"按钮：提取视频约0.5秒处的画面作为所有视频的新封面\n- 同时清除旧的封面流，解决封面不一致问题" },
+                new { Title = "命名字段", Body = "大小        文件大小（如 12.3MB）\n清晰度P    清晰度P（如 1080p、1440p）\n清晰度等级  清晰度等级（如 FHD、QHD、4K）\n时长        时长（如 1h2m3s）\n年月日      年月日（如 20260913）\n帧数        总帧数（如 2340帧）\n帧率        每秒帧数（如 30fps）\n\n默认格式：大小-清晰度P-时长\n例如：原名【1.1GB-1440p-5m12s】.mp4" },
+                new { Title = "同名文件跟随改名", Body = "重命名视频时，同目录下、同主文件名的下列文件会一起改名：\n- 书签：.pbf（PotPlayer）\n- 字幕：.srt .ass .ssa .sub .idx .vtt\n- 图片：.jpg .jpeg .png .webp .bmp .gif\n\n- PotPlayer 按同名认书签，跟随改名后书签不会丢，无需手动同步\n- 不会带动同名的其它视频：改 a.mp4 不动 a.mkv\n- 不覆盖已有文件：目标名被占用时跳过该项并提示\n- 「开始处理」、右键菜单、卡片双击改名，三种方式都会跟随" },
+                new { Title = "右键菜单", Body = "点工具栏\"模板\"打开设置页，其中的按钮为\"安装右键菜单\"/\"卸载右键菜单\"\n安装后，在文件夹或视频文件上右键即可批量处理\n右键处理同样跟随改名书签/字幕/图片" },
+                new { Title = "工具依赖", Body = "- ffprobe.exe：读取视频信息（分辨率、时长、内嵌封面）\n- ffmpeg.exe：提取帧、写入封面\n请将工具放在程序同目录下（也可放在 PATH 能找到的位置）" },
                 new { Title = "快捷键", Body = "Esc - 关闭对话框/取消\nEnter - 确认\n\n滑轨（时间框外）:\n←/→ - 步进5秒\n↑/↓ - 步进0.1秒\n\n时间输入栏（时间框内）:\n←/→ - 切换时/分/秒/毫秒段\n↑/↓ - 当前段 ±1\nCtrl+↑/↓ - 当前段大步（毫秒 ±100，秒 ±10，分 ±10，时 ±10）\n数字键 - 直接输入当前段" },
-                new { Title = "常见问题", Body = "Q: 封面写入失败？\nA: 请关闭播放器或预览窗格后重试，确保 ffmpeg.exe 在程序目录下\n\nQ: 封面显示不对？\nA: 用\"删除封面\"重新处理，会清除旧封面流" }
+                new { Title = "常见问题", Body = "Q: 封面写入失败？\nA: 请关闭播放器或预览窗格后重试，确保 ffmpeg.exe 在程序目录下\n\nQ: 封面显示不对？\nA: 用\"重置封面\"重新处理，会清除旧封面流\n\nQ: 状态栏出现\"附属文件未跟随：xxx\"？\nA: 视频已改名成功，只是同名的书签/字幕/图片没跟上，\n   通常是播放器正开着占用该文件，或同名目标已被别的文件占用。\n   注意：再点一次\"开始处理\"补不上（视频名已经不变），\n   请到文件夹里把该文件手动改成与新视频同名（只改主文件名部分）" }
             };
 
             int y = 8;

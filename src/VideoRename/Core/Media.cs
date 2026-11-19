@@ -69,7 +69,6 @@ namespace VideoRename
             return s;
         }
 
-        public static string ReadResFfprobe(string ffprobe, string file) => MediaMetadata.ReadResFfprobe(ffprobe, file);
         public static int FindCoverStreamIndex(string ffprobe, string file) => MediaMetadata.FindCoverStreamIndex(ffprobe, file);
         public static string GetStreamMappingArgs(string ffprobe, string video, out int newCoverIndex) => MediaMetadata.GetStreamMappingArgs(ffprobe, video, out newCoverIndex);
         public static double? ReadDurationSeconds(string ffprobe, string file) => MediaMetadata.ReadDurationSeconds(ffprobe, file);

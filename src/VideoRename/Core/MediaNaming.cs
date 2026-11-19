@@ -55,6 +55,22 @@ namespace VideoRename
 
             bool hasName = template.Contains("{name}");
             bool hasExt = template.Contains("{ext}");
+            bool hasFrames = template.Contains("{frames}");
+            bool hasFps = template.Contains("{fps}");
+
+            // 帧信息：模板用到 {frames}/{fps} 时才跑 ffprobe——都不用的改名不付出这个代价
+            string framesStr = "";
+            string fpsStr = "";
+            if ((hasFrames || hasFps) && useFfprobe)
+            {
+                var info = MediaMetadata.ReadFrameInfo(ffprobe, file);
+                // 带单位让文件名自解释：帧数 2340帧、帧率 30fps（值拿不到就整体留空，不出孤零零的单位）
+                if (info.Frames.HasValue)
+                    framesStr = info.Frames.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) + "帧";
+                // 帧率显示取整：30000/1001≈29.97 → 30（口径是「30帧、60帧」这类整数）
+                if (info.Fps.HasValue)
+                    fpsStr = ((long)Math.Round(info.Fps.Value)).ToString(System.Globalization.CultureInfo.InvariantCulture) + "fps";
+            }
 
             string date = DateTime.Now.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture);
             string newName = template
@@ -62,6 +78,8 @@ namespace VideoRename
                 .Replace("{resolutionP}", resP)
                 .Replace("{resolution}", res)
                 .Replace("{duration}", durStr)
+                .Replace("{frames}", framesStr)
+                .Replace("{fps}", fpsStr)
                 .Replace("{name}", nameWithoutExt)
                 .Replace("{date}", date)
                 .Replace("{ext}", ext.TrimStart('.'));
@@ -70,6 +88,12 @@ namespace VideoRename
 
             string baseNameWithoutSuffix = Regex.Replace(nameWithoutExt, @"\[[^\]]*\]\s*$", "", RegexOptions.IgnoreCase).Trim();
             baseNameWithoutSuffix = Regex.Replace(baseNameWithoutSuffix, @"【[^】]*】\s*$", "", RegexOptions.IgnoreCase).Trim();
+            // 【】是本程序写元数据用的符号。手动改名会把旧的【…】推进名字中间
+            // （如 t1.mp4【A】.mp4【B】，末尾不再是【】，只剥末尾一层永远剥不到），
+            // 每处理一次就累积一组——所以剥完末尾后，把残留的【…】段全部清掉，
+            // 保证处理后至多一组元数据。半角[]是用户世界的常见标记（分集号等），
+            // 保持只剥末尾一层的既有行为，不动它。
+            baseNameWithoutSuffix = Regex.Replace(baseNameWithoutSuffix, @"【[^】]*】", "", RegexOptions.IgnoreCase).Trim();
             baseNameWithoutSuffix = Regex.Replace(baseNameWithoutSuffix, @"…\s*$", "", RegexOptions.IgnoreCase).Trim();
 
             string finalName;

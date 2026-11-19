@@ -8,6 +8,7 @@
 - **自定义字段**：用户可通过菜单选择字段插入命名栏，支持拖拽排序
 - **预览图选择**：支持从视频中精确选择封面帧，拖动滑轨实时预览
 - **批量处理**：一次性重命名多个视频文件
+- **附属文件跟随改名**：重命名视频时，同名的 PotPlayer 书签（`.pbf`）、字幕、封面图一起改名，书签无需手动同步
 - **主题切换**：支持日间/夜间模式
 - **右键菜单**：可将视频重命名加入文件夹右键菜单，批量处理
 
@@ -23,7 +24,7 @@
 
 解压即用，无需安装 .NET 运行时。
 
-- **大小**: 约 70 MB
+- **大小**: 约 138 MB（已内置 ffmpeg/ffprobe）
 - **运行**: 解压后双击 VideoRename.exe
 
 ## 构建指南
@@ -55,17 +56,17 @@ dotnet test
 ### 便携包（自包含，无需安装 .NET 运行时）
 
 ```powershell
-# 生成自包含的便携包（win-x64）
-dotnet publish src/VideoRename/VideoRename.csproj --configuration Release --runtime win-x64 --self-contained true --output ./publish-portable
+# 一键构建：publish 单文件 + 内置 ffmpeg/ffprobe + 打包 + 逐项断言包内容
+powershell -NoProfile -File build-portable.ps1
 
-# 打包为 ZIP
-Compress-Archive -Path ./publish-portable/* -DestinationPath VideoRename-Portable-win-x64.zip
+# 产物：artifacts/packages/VideoRename-Portable-win-x64-日期.zip（附同名 .sha256）
+# ffmpeg 不在 PATH 时：powershell -NoProfile -File build-portable.ps1 -FfmpegDir "ffmpeg所在目录"
 ```
 
 便携包特点：
 - 无需预先安装 .NET 8 运行时
+- 内置 ffmpeg/ffprobe，解压即可处理视频（脚本打包后逐项断言，缺一个构建直接失败）
 - 解压即可运行
-- 文件大小约 70 MB（压缩后）
 
 ## 项目结构
 
@@ -80,6 +81,7 @@ video-rename-dev/
 │       │   ├── MediaMetadata.cs  # ffprobe 元数据读取
 │       │   ├── MediaNaming.cs    # 命名模板引擎
 │       │   ├── RenameService.cs  # 重命名服务
+│       │   ├── SidecarFiles.cs   # 同名附属文件（书签/字幕/图片）跟随改名
 │       │   ├── SilentRunner.cs   # 右键静默处理
 │       │   ├── ContextMenus.cs   # 右键菜单注册
 │       │   ├── TemplateTokens.cs # 命名模板变量
@@ -96,7 +98,8 @@ video-rename-dev/
 │       │   └── ...
 │       └── Properties/        # 程序集属性
 ├── tests/                     # 测试项目
-├── .github/workflows/ci.yml   # 每次 push 自动编译 + 跑测试
+├── build-portable.ps1         # 便携包一键构建（publish + 内置 ffmpeg + 打包断言）
+├── .github/workflows/ci.yml   # 每次 push 自动编译 + 跑测试 + publish 冒烟
 ├── README.md
 └── VideoRename.sln
 ```
@@ -116,12 +119,30 @@ video-rename-dev/
 | 清晰度等级 | 清晰度等级 | FHD、QHD、4K |
 | 时长 | 视频时长 | 5m12s |
 | 年月日 | 当前日期 | 20260913 |
+| 帧数 | 视频总帧数 | 2340帧 |
+| 帧率 | 每秒帧数（fps） | 30fps、60fps |
 
 ### 默认模板
 
 大小-清晰度P-时长 → 原名【1.1GB-1440p-5m12s】.mp4
 
 不含原名字段时，生成的内容会以【】附加到原文件名后。
+
+### 附属文件跟随改名
+
+重命名视频时，**同目录、同主文件名**的下列文件会一起改名，无需手动同步：
+
+| 类别 | 扩展名 |
+|------|--------|
+| PotPlayer 书签 | `.pbf` |
+| 字幕 | `.srt` `.ass` `.ssa` `.sub` `.idx` `.vtt` |
+| 封面图片 | `.jpg` `.jpeg` `.png` `.webp` `.bmp` `.gif` |
+
+- PotPlayer 靠「同目录 + 同主文件名」认书签，书签跟着视频改名才会继续生效。
+- **不会带动同名的其它视频**：改 `a.mp4` 不会把 `a.mkv` 一起改名。
+- **不会覆盖已有文件**：目标名已被占用时跳过该项，并在状态栏提示「附属文件未跟随」。
+  此时请关掉占用文件的播放器，并到文件夹里把没跟上的附属文件手动改成与新视频同名
+  （若视频已经是最终名字，再跑一次处理也补不上——程序会判定文件名未变化直接跳过）。
 
 ### 键盘快捷键（选帧封面）
 

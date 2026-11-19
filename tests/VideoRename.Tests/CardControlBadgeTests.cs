@@ -119,5 +119,27 @@ namespace VideoRename.Tests
                 Assert.True(FrameButtonVisible(MakeCard(isImage: false)), "视频卡片上必须有「选帧封面」按钮");
             });
         }
+
+        /// <summary>
+        /// 用户报的误会：双击改名框预填完整文件名（含扩展名），用户以为整个内容都是"名字"，
+        /// 保留 .mp4 提交会拼出 a.mkv.mkv，再处理一次累积出双【】。
+        /// 修法对齐资源管理器 F2 惯例：框里只放主名，扩展名不进框、不可改。
+        /// </summary>
+        [Fact]
+        public void RenameBox_PrefillsBaseNameOnly()
+        {
+            RunSta(() =>
+            {
+                CardControl card = MakeCard(isImage: false);   // a.mkv
+                var start = typeof(CardControl).GetMethod("StartEditName", Private);
+                start.Invoke(card, new object[] { null });
+
+                var box = (TextBox)typeof(CardControl).GetField("editNameBox", Private).GetValue(card);
+                Assert.NotNull(box);
+                Assert.Equal("a", box.Text);
+                Assert.DoesNotContain(".mkv", box.Text);
+                Assert.DoesNotContain(".", box.Text);
+            });
+        }
     }
 }

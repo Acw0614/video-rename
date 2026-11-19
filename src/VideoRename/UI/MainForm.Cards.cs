@@ -260,6 +260,11 @@ namespace VideoRename
 
         public void RemoveCard(CardControl card)
         {
+            if (batchRunning)
+            {
+                SetStatus("正在处理，暂时不能移除卡片", Theme.Dim);
+                return;
+            }
             ProcessTracker.KillAllTracked();
             items.Remove(card.Item);
             cards.Remove(card);
@@ -271,6 +276,11 @@ namespace VideoRename
 
         private void ClearCardList()
         {
+            if (batchRunning)
+            {
+                SetStatus("正在处理，暂时不能清空列表", Theme.Dim);
+                return;
+            }
             ProcessTracker.KillAllTracked();
             cardsPanel.SuspendLayout();
             cardsPanel.Controls.Clear();
@@ -314,7 +324,8 @@ namespace VideoRename
         }
 
 
-        private void UpdateStatus(VideoItem v, string msg, Color c)
+        // internal：卡片上手动改名后，附属文件没跟随时由 CardControl 来提示。
+        internal void UpdateStatus(VideoItem v, string msg, Color c)
         {
             try
             {
@@ -340,12 +351,16 @@ namespace VideoRename
 
         private void SetRunButtonState(bool running, string text = "开始处理")
         {
+            // RunAll / RestoreAllCovers / 选帧抽帧都走这里 → 一处维护 batchRunning。
+            // 顺带把「重置封面」也禁用：批量进行中再触发一次批量封面写入会互相踩文件。
+            batchRunning = running;
             try
             {
                 UiThread.InvokeAsync(this, delegate
                 {
                     btnRun.Enabled = !running;
                     btnRun.Text = (running ? "处理中..." : text);
+                    btnRestoreCover.Enabled = !running;
                 });
             }
             catch (Exception buttonEx)

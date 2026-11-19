@@ -47,6 +47,15 @@ namespace VideoRename
     long _lastDragPreviewRequestId;
     int _dragPreviewRequestInFlight;
     System.Windows.Forms.Timer _typingPreviewTimer;
+        // 合并式预览调度：新目标不再打断正在跑的那次生成（原实现每次都 Cancel 掉上一次），
+        // 而是记下"目标已变"，等当前这次跑完立刻按最新目标补跑。
+        // 否则按住 ↑ 微调毫秒时，每次调整都会取消上一次 → 预览永远生成不出来。
+        int _previewBusy;
+        int _previewDirty;
+        long _previewGenerationSerial;
+        // 已经真正画到界面上的最新请求号。用来做"渐进式刷新"：
+        // 只要求比它新就画，而不是要求等于最新请求号。
+        long _previewShownRequestId;
         const int _dragPreviewThrottleMs = 150;
         public FramePickForm(string videoName, double totalSeconds, string videoPath, string ffmpegPath)
         {
@@ -83,7 +92,7 @@ namespace VideoRename
 
           Controls.Add(mainLayout);
 
-          _typingPreviewTimer = new System.Windows.Forms.Timer { Interval = 400 };
+          _typingPreviewTimer = new System.Windows.Forms.Timer { Interval = 150 };
           _typingPreviewTimer.Tick += (s, e) => { _typingPreviewTimer.Stop(); if (!_closing) SchedulePreview(); };
 
           _livePreviewUiTimer = new System.Windows.Forms.Timer { Interval = 50 };
@@ -246,21 +255,35 @@ var timeInputPanel = new TableLayoutPanel
                 Margin = new Padding(0, 4, 0, 4)
             };
             txtTime.ValueChanged += _ => ApplyTimeFromSingleField();
-            txtTime.ValueConfirmed += ApplyTimeFromSingleField;
-            txtTime.Leave += (s, e) =>
-            {
-                ApplyTimeFromSingleField();
-                _typingPreviewTimer?.Stop();
-                _typingPreviewTimer?.Start();
-            };
+            // 回车 / 失焦代表"输入结束"，立刻出图，不再等防抖
+            txtTime.ValueConfirmed += ApplyTimeFromSingleFieldNow;
+            txtTime.Leave += (s, e) => ApplyTimeFromSingleFieldNow();
 
             void ApplyTimeFromSingleField()
             {
                 double totalSec = Math.Min(txtTime.GetValue(), totalSeconds);
                 SetTrackValue(totalSec);
                 UpdateTimeDisplay(totalSec);
+                // 先用缓存里最接近的一帧顶上，让界面有即时反应，精确帧随后补上
+                if (!_draggingTrackBar) ShowNearestCachedFrame(2000);
+                RestartTypingThrottle();
+            }
+
+            void ApplyTimeFromSingleFieldNow()
+            {
+                double totalSec = Math.Min(txtTime.GetValue(), totalSeconds);
+                SetTrackValue(totalSec);
+                UpdateTimeDisplay(totalSec);
                 _typingPreviewTimer?.Stop();
-                _typingPreviewTimer?.Start();
+                SchedulePreview();
+            }
+
+            // 节流而不是防抖：已经在计时就不重新开始。
+            // 否则连续调整（按住 ↑）会把计时器无限推后，预览一次都不生成。
+            void RestartTypingThrottle()
+            {
+                if (_typingPreviewTimer == null || _typingPreviewTimer.Enabled) return;
+                _typingPreviewTimer.Start();
             }
             timeInputPanel.Controls.Add(txtTime, 0, 0);
             lblTotalDuration = new Label
@@ -535,58 +558,100 @@ if (c is Label l) l.ForeColor = (l.ForeColor == Theme.Dim) ? Theme.Dim : Theme.T
            }
            else
            {
-               long requestId = Interlocked.Increment(ref _previewRequestId);
+               Interlocked.Increment(ref _previewRequestId);
                _previewStatus = "正在生成预览...";
                picPreview?.Invalidate();
-               StartPreviewGeneration();
+               RequestPreviewGeneration();
            }
        }
 
-      private void ShowNearestCachedFrame()
+       // 同一时刻最多只有一次生成在跑：期间来的请求只记下"目标已变"，
+       // 等这次跑完再按最新目标补跑一次。避免互相取消导致的"预览永远出不来"。
+       private void RequestPreviewGeneration()
+       {
+           if (_closing) return;
+           if (Interlocked.CompareExchange(ref _previewBusy, 1, 0) != 0)
+           {
+               Interlocked.Exchange(ref _previewDirty, 1);
+               return;
+           }
+
+           StartPreviewGeneration();
+       }
+
+      private void ShowNearestCachedFrame(int maxDistanceMs = int.MaxValue)
       {
           if (picPreview == null || !picPreview.IsHandleCreated) return;
           int targetMs = SecondsToTrackValue(Seconds);
-          Image nearest = null;
+          Bitmap snapshot = null;
+          bool tooFar = false;
           lock (_previewCacheLock)
           {
               if (previewCache.Count > 0)
               {
                   int nearestKey = previewCache.Keys.OrderBy(k => Math.Abs(k - targetMs)).First();
-                  previewCache.TryGetValue(nearestKey, out nearest);
+                  // 打字微调时只接受"够近"的缓存帧；差太远宁可不换图，
+                  // 免得画面突然跳到一段毫不相干的帧上。
+                  if (Math.Abs(nearestKey - targetMs) > maxDistanceMs)
+                  {
+                      tooFar = true;
+                  }
+                  else if (previewCache.TryGetValue(nearestKey, out var nearest))
+                  {
+                      // 同 ShowPreviewImage：必须在缓存锁内复制，避免画到被淘汰释放的图
+                      try { snapshot = new Bitmap(nearest); }
+                      catch (Exception copyEx) { Logger.Warn($"预览图复制失败：{copyEx.Message}"); }
+                  }
               }
           }
-          if (nearest != null)
+          if (snapshot != null)
           {
               UiThread.InvokeAsync(picPreview, () => {
+                  if (_closing) { try { snapshot.Dispose(); } catch { } return; }
                   try
                   {
                       var old = picPreview.Image;
-                      picPreview.Image = new Bitmap(nearest);
+                      picPreview.Image = snapshot;
                       old?.Dispose();
                   }
-                 catch (Exception thumbEx) { Logger.Warn($"预览图刷新失败：{thumbEx.Message}"); }
+                  catch (Exception thumbEx)
+                  {
+                      try { snapshot.Dispose(); } catch { }
+                      Logger.Warn($"预览图刷新失败：{thumbEx.Message}");
+                  }
              });
          }
-         else if (_lastPreviewBytes != null && _lastPreviewBytes.Length > 0)
+         else if (!tooFar && _lastPreviewBytes != null && _lastPreviewBytes.Length > 0)
          {
-             // 缓存为空时，使用最后一帧预览作为占位
+             // 缓存为空时，使用最后一帧预览作为占位。
+             // 注意：必须先在外层把位图复制出来，再交给 UI 队列——
+             // 否则回调执行时 MemoryStream/Image 早已被 using 释放。
              try
              {
+                 Bitmap placeholder = null;
                  using (var ms = new MemoryStream(_lastPreviewBytes))
                  {
                      using (var img = Image.FromStream(ms, false, false))
                      {
-                         UiThread.InvokeAsync(picPreview, () => {
-                             try
-                             {
-                                 var old = picPreview.Image;
-                                 picPreview.Image = new Bitmap(img);
-                                 old?.Dispose();
-                             }
-                             catch (Exception placeholderEx) { Logger.Warn($"占位预览刷新失败：{placeholderEx.Message}"); }
-                         });
+                         try { placeholder = new Bitmap(img); }
+                         catch (Exception decodeEx) { Logger.Warn($"占位帧解码失败：{decodeEx.Message}"); }
                      }
                  }
+                 if (placeholder == null) return;
+                 UiThread.InvokeAsync(picPreview, () => {
+                     if (_closing) { try { placeholder.Dispose(); } catch { } return; }
+                     try
+                     {
+                         var old = picPreview.Image;
+                         picPreview.Image = placeholder;
+                         old?.Dispose();
+                     }
+                     catch (Exception placeholderEx)
+                     {
+                         try { placeholder.Dispose(); } catch { }
+                         Logger.Warn($"占位预览刷新失败：{placeholderEx.Message}");
+                     }
+                 });
              }
              catch (Exception lastFrameEx) { Logger.Warn($"占位帧解码失败：{lastFrameEx.Message}"); }
          }
@@ -599,6 +664,8 @@ if (c is Label l) l.ForeColor = (l.ForeColor == Theme.Dim) ? Theme.Dim : Theme.T
        private void StartPreviewGeneration(int? targetMs = null, bool dragPreview = false)
         {
             long requestId = Interlocked.Read(ref _previewRequestId);
+            long serial = Interlocked.Increment(ref _previewGenerationSerial);
+            Interlocked.Exchange(ref _previewBusy, 1);
 
             var oldCs = Interlocked.Exchange(ref _currentPreviewProcessTokenSource, null);
             if (oldCs != null) { try { oldCs.Cancel(); } catch { } }
@@ -648,6 +715,18 @@ if (c is Label l) l.ForeColor = (l.ForeColor == Theme.Dim) ? Theme.Dim : Theme.T
                 {
                     Logger.Warn($"预览帧任务异常：{previewEx.Message}");
                 }
+                finally
+                {
+                    // 只有"最新一次生成"结束时才释放占用，并把期间攒下的最新目标补跑一次。
+                    if (Interlocked.Read(ref _previewGenerationSerial) == serial)
+                    {
+                        Interlocked.Exchange(ref _previewBusy, 0);
+                        if (!_closing && Interlocked.Exchange(ref _previewDirty, 0) == 1)
+                        {
+                            RequestPreviewGeneration();
+                        }
+                    }
+                }
             }, TaskScheduler.Default);
         }
 
@@ -679,7 +758,8 @@ private async Task PreviewFrameAsync(
                     }
                 }
                 if (nearestCachedImage != null) {
-                    ShowPreviewImage(nearestCachedImage, requestId);
+                    // 占位：先拿最接近的一帧顶上，让界面立刻有反应；精确帧下面再补。
+                    ShowPreviewImage(nearestCachedImage, requestId, placeholder: true);
                 }
 
                 string secStr = TrackValueToSeconds(targetMs).ToString("0.###", CultureInfo.InvariantCulture);
@@ -708,10 +788,11 @@ private async Task PreviewFrameAsync(
                 previewBytes = result.StandardOutputBytes;
 
                 if (previewBytes != null && previewBytes.Length > 0) {
-                    // Stale check: only cache and display if still the latest request
-                    if (requestId != _previewRequestId) return;
-
-                    _lastPreviewBytes = previewBytes;
+                    // 过期结果同样进缓存：缓存按 targetMs 索引，存的本来就是那一时刻的帧，
+                    // 不存在"对错"。让连续微调期间缓存持续长大，顶图才有素材。
+                    // 但只有"当前最新目标"的那一帧才更新 _lastPreviewBytes —— 按"确定"时用它当封面。
+                    bool isLatest = requestId == Interlocked.Read(ref _previewRequestId);
+                    if (isLatest) _lastPreviewBytes = previewBytes;
                     using (var imgMs = new MemoryStream(previewBytes)) {
                         Image newImage = ImageFromStreamKeepAlive(imgMs);
                         lock (_previewCacheLock) {
@@ -725,7 +806,7 @@ private async Task PreviewFrameAsync(
                         ShowPreviewImage(newImage, requestId);
                     }
 
-                    _previewStatus = string.Empty;
+                    if (isLatest) _previewStatus = string.Empty;
                 }
 } catch (Exception frameEx) { Logger.Warn($"预览帧生成失败：{frameEx.Message}"); }
                 finally
@@ -786,13 +867,46 @@ private async Task PreviewFrameAsync(
             KillPreviewProcess(process);
         }
 
-        private void ShowPreviewImage(Image image, long requestId)
+        // placeholder=true 表示这是"拿缓存里最近的旧帧先顶上"的占位图，
+        // 它不是这个请求的最终结果：同一个请求号随后还会送来真正生成的那一帧。
+        private void ShowPreviewImage(Image image, long requestId, bool placeholder = false)
         {
             if (picPreview == null || !picPreview.IsHandleCreated) return;
-            if (requestId != _previewRequestId) return;
+            // 渐进式刷新：只要比"已经画到界面上的那一次"新就画。
+            // 原来要求严格等于最新请求号，导致按住 ↑ 连续微调时每个结果都被判过期丢弃 → 预览一直不动。
+            long shownBefore = Interlocked.Read(ref _previewShownRequestId);
+            if (requestId <= shownBefore) return;
+            // 占位帧不能把请求号记成"已显示"：否则同一个请求真正的那一帧到达时
+            // 会被 requestId <= shown 挡掉 → 预览停在旧帧上不动
+            // （用户看到的就是"输入时间后预览不更新，得点到输入栏外再触发一次"）。
+            if (!placeholder)
+                Interlocked.Exchange(ref _previewShownRequestId, requestId);
+
+            // image 通常来自 previewCache，随时可能被淘汰（缓存满 20 张）或关窗清理时 Dispose。
+            // 旧版直接在 UI 回调里 new Bitmap(image)，一旦缓存先释放了它，
+            // GDI+ 抛 "Parameter is not valid" 且发生在 UI 线程 → 未处理异常弹窗。
+            // 现在在缓存锁内完成复制：源图被释放时最多丢一次刷新，不再崩溃。
+            Bitmap snapshot = null;
+            lock (_previewCacheLock)
+            {
+                try { if (image != null) snapshot = new Bitmap(image); }
+                catch (Exception copyEx) { Logger.Warn($"预览图复制失败：{copyEx.Message}"); }
+            }
+            if (snapshot == null) return;
+
             UiThread.InvokeAsync(picPreview, () => {
-                picPreview.Image?.Dispose();
-                picPreview.Image = new Bitmap(image);
+                if (_closing) { try { snapshot.Dispose(); } catch { } return; }
+                try
+                {
+                    var old = picPreview.Image;
+                    picPreview.Image = snapshot;
+                    old?.Dispose();
+                }
+                catch (Exception showEx)
+                {
+                    try { snapshot.Dispose(); } catch { }
+                    Logger.Warn($"预览图刷新失败：{showEx.Message}");
+                }
             });
         }
 

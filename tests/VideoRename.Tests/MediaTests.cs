@@ -258,6 +258,74 @@ namespace VideoRename.Tests
             }
         }
         [Fact]
+        public void BuildNewName_StaleBracketsInTheMiddle_AreCleanedInsteadOfAccumulating()
+        {
+            // 用户报的 bug：处理一次后在改名框里粘贴完整文件名（含扩展名），
+            // 文件变成 t1.mp4【A】.mp4.mp4；再处理时旧【A】被 .mp4 隔在中间剥不掉，
+            // 每处理一次累积一组【】。修复后：残留【】全部清掉，输出至多一组。
+            using (var tools = new TestTools())
+            {
+                string video = tools.WriteVideo(
+                    "t1.mp4【360p-1KB-2s】.mp4【360p-1KB-2s】.mp4",
+                    tools.StreamJson(StreamSpec.Video(0, "h264", 640, 360)));
+                File.WriteAllText(video, new string('x', 1024));
+
+                string result = Media.BuildNewName(video, "{resolutionP}-{size}-{duration}",
+                    out string skipMsg, tools.Ffprobe);
+
+                int groups = System.Text.RegularExpressions.Regex.Matches(result, @"【[^】]*】").Count;
+                Assert.True(groups <= 1, $"应至多一组【】，实际 {groups} 组：{result}");
+                Assert.EndsWith(".mp4", result);
+                Assert.Null(skipMsg);
+            }
+        }
+        [Fact]
+        public void BuildNewName_FramesToken_UsesNbFramesWhenPresent()
+        {
+            using (var tools = new TestTools())
+            {
+                string video = tools.WriteVideo("frames.mp4",
+                    tools.StreamJson(StreamSpec.Video(0, "h264", 640, 360, nbFrames: 2340, avgFrameRate: "50/1")));
+                File.WriteAllText(video, new string('x', 1024));
+
+                string result = Media.BuildNewName(video, "{frames}", out string skipMsg, tools.Ffprobe);
+
+                Assert.Contains("2340帧", result);
+                Assert.Null(skipMsg);
+            }
+        }
+        [Fact]
+        public void BuildNewName_FramesToken_MissingNbFrames_FallsBackToDurationTimesFrameRate()
+        {
+            using (var tools = new TestTools())
+            {
+                // MKV/Matroska 常没有 nb_frames（ffprobe 报 N/A）→ 用 duration × avg_frame_rate 估算
+                string video = tools.WriteVideo("frames.mkv",
+                    tools.StreamJson(2.0, StreamSpec.Video(0, "h264", 640, 360, avgFrameRate: "50/1")));
+                File.WriteAllText(video, new string('x', 1024));
+
+                string result = Media.BuildNewName(video, "{frames}", out _, tools.Ffprobe);
+
+                // 2.000s × 50 fps = 100 帧
+                Assert.Contains("100帧", result);
+            }
+        }
+        [Fact]
+        public void BuildNewName_FpsToken_UsesAvgFrameRateRoundedToInt()
+        {
+            using (var tools = new TestTools())
+            {
+                // 30000/1001 ≈ 29.97 → 显示取整 30（口径是「30帧、60帧」这类整数）
+                string video = tools.WriteVideo("fps.mp4",
+                    tools.StreamJson(StreamSpec.Video(0, "h264", 640, 360, nbFrames: 2340, avgFrameRate: "30000/1001")));
+                File.WriteAllText(video, new string('x', 1024));
+
+                string result = Media.BuildNewName(video, "{fps}", out _, tools.Ffprobe);
+
+                Assert.Contains("30fps", result);
+            }
+        }
+        [Fact]
         public void RestoreAllCovers_NoVideos_ReturnsZero()
         {
             using (var tools = new TestTools())

@@ -1,16 +1,15 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
-using System.Drawing.Imaging;
-using System.IO;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 using Xunit;
 
 namespace VideoRename.Tests
 {
+    // 见 FramePickFormCaretTests：同 collection 串行，避免多个 TopMost 窗体互相抢前台焦点。
+    [Collection("FramePickFormUi")]
     public class FramePickFormLivePreviewTests
     {
         private const int WM_LBUTTONDOWN = 0x0201;
@@ -39,6 +38,80 @@ namespace VideoRename.Tests
             Assert.True(thread.Join(TimeSpan.FromSeconds(20)), "拖动实时预览测试超时");
             if (failure != null)
                 throw new Xunit.Sdk.XunitException(failure.ToString());
+        }
+
+        [Fact]
+        public void TypingContinuously_ShowsUpdatedFrameBeforeInputStops()
+        {
+            Exception failure = null;
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    RunTypingPreviewScenario();
+                }
+                catch (Exception ex)
+                {
+                    failure = ex;
+                }
+            });
+
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+
+            Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "连续输入时的预览测试超时");
+            if (failure != null)
+                throw new Xunit.Sdk.XunitException(failure.ToString());
+        }
+
+        // 回归：以前时间栏每改一次就把 400ms 防抖"重启"，所以只要用户不停手（比如按住 ↑ 调毫秒），
+        // 预览就永远不生成。现在改成节流 + 合并式生成，输入过程中就必须能看到更新。
+        private static void RunTypingPreviewScenario()
+        {
+            using var tools = new PipeFrameTools();
+            using var form = new FramePickForm(
+                "typing-preview.mp4",
+                3,
+                "typing-preview.mp4",
+                tools.Ffmpeg)
+            {
+                StartPosition = FormStartPosition.Manual,
+                Location = new Point(40, 40),
+                ShowInTaskbar = false,
+                TopMost = true
+            };
+
+            form.Show();
+            Application.DoEvents();
+
+            PictureBox preview = FindControl<PictureBox>(form);
+            TimeInputControl time = FindControl<TimeInputControl>(form);
+            Assert.NotNull(preview);
+            Assert.NotNull(time);
+
+            Assert.True(
+                WaitUntil(() => IsRed(preview.Image), TimeSpan.FromSeconds(5)),
+                "初始预览帧没有显示");
+
+            // 起点 0.400s（<0.5s，假 ffmpeg 输出红帧），然后每 100ms 把毫秒 +100，
+            // 一路推到 >=0.5s 就该出现绿帧 —— 全程不松手。
+            time.SetValue(0.4);
+            time.CurrentSegment = 3;
+
+            bool updatedWhileInputting = false;
+            for (int i = 0; i < 20 && !updatedWhileInputting; i++)
+            {
+                time.AdjustCurrentSegment(1, 100);
+                Application.DoEvents();
+                if (WaitUntil(() => IsGreen(preview.Image), TimeSpan.FromMilliseconds(90)))
+                    updatedWhileInputting = true;
+                Thread.Sleep(10);
+            }
+
+            Assert.True(updatedWhileInputting, "连续调整时间期间预览始终没有更新（生成被反复取消）");
+
+            form.Close();
+            Application.DoEvents();
         }
 
         private static void RunLivePreviewScenario()
@@ -142,80 +215,5 @@ namespace VideoRename.Tests
 
         [DllImport("user32.dll")]
         private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
-
-        private sealed class PipeFrameTools : IDisposable
-        {
-            private readonly string _dir;
-            private readonly string _oldDelay;
-            private readonly string _oldRedPath;
-            private readonly string _oldGreenPath;
-
-            public string Ffmpeg { get; }
-
-            public PipeFrameTools()
-            {
-                _dir = Path.Combine(Path.GetTempPath(), "VideoRename.LivePreview_" + Guid.NewGuid().ToString("N"));
-                Directory.CreateDirectory(_dir);
-
-                string redPath = Path.Combine(_dir, "red.jpg");
-                string greenPath = Path.Combine(_dir, "green.jpg");
-                WriteFrame(redPath, Color.Red);
-                WriteFrame(greenPath, Color.Lime);
-
-                string scriptPath = Path.Combine(_dir, "ffmpeg.ps1");
-                File.WriteAllText(scriptPath, FfmpegScript, new UTF8Encoding(false));
-
-                Ffmpeg = Path.Combine(_dir, "ffmpeg.cmd");
-                string escapedScriptPath = scriptPath.Replace("'", "''");
-                File.WriteAllText(
-                    Ffmpeg,
-                    $"@powershell -NoProfile -ExecutionPolicy Bypass -Command \"& '{escapedScriptPath}' @args\" -- %*\r\n",
-                    new UTF8Encoding(false));
-
-                _oldDelay = Environment.GetEnvironmentVariable("VideoRenameTestFrameDelayMs");
-                _oldRedPath = Environment.GetEnvironmentVariable("VideoRenameTestFrameRed");
-                _oldGreenPath = Environment.GetEnvironmentVariable("VideoRenameTestFrameGreen");
-                Environment.SetEnvironmentVariable("VideoRenameTestFrameDelayMs", "250");
-                Environment.SetEnvironmentVariable("VideoRenameTestFrameRed", redPath);
-                Environment.SetEnvironmentVariable("VideoRenameTestFrameGreen", greenPath);
-            }
-
-            public void Dispose()
-            {
-                Environment.SetEnvironmentVariable("VideoRenameTestFrameDelayMs", _oldDelay);
-                Environment.SetEnvironmentVariable("VideoRenameTestFrameRed", _oldRedPath);
-                Environment.SetEnvironmentVariable("VideoRenameTestFrameGreen", _oldGreenPath);
-                try { Directory.Delete(_dir, true); } catch { }
-            }
-
-            private static void WriteFrame(string path, Color color)
-            {
-                using var bitmap = new Bitmap(64, 36);
-                using Graphics graphics = Graphics.FromImage(bitmap);
-                graphics.Clear(color);
-                bitmap.Save(path, ImageFormat.Jpeg);
-            }
-
-            private const string FfmpegScript = @"
-$delay = 0
-if ($env:VideoRenameTestFrameDelayMs) { $delay = [int]$env:VideoRenameTestFrameDelayMs }
-if ($delay -gt 0) { Start-Sleep -Milliseconds $delay }
-
-$seconds = 0.0
-for ($i = 0; $i -lt $args.Length - 1; $i++) {
-    if ($args[$i] -eq '-ss') {
-        $seconds = [double]::Parse($args[$i + 1], [Globalization.CultureInfo]::InvariantCulture)
-        break
-    }
-}
-
-$framePath = if ($seconds -ge 0.5) { $env:VideoRenameTestFrameGreen } else { $env:VideoRenameTestFrameRed }
-$bytes = [IO.File]::ReadAllBytes($framePath)
-$stdout = [Console]::OpenStandardOutput()
-$stdout.Write($bytes, 0, $bytes.Length)
-$stdout.Flush()
-exit 0
-";
-        }
     }
 }

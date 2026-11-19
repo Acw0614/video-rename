@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -230,8 +230,10 @@ namespace VideoRename
             {
                 try
                 {
+                    // AppContext.BaseDirectory 在普通与单文件发布下都指向 exe 目录；
+                    // Assembly.Location 在单文件模式恒为空串（IL3000），日志会落到随机 CWD
                     string log = System.IO.Path.Combine(
-                        System.IO.Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location) ?? ".",
+                        System.AppContext.BaseDirectory,
                         "fieldmenu_error.log");
                     System.IO.File.AppendAllText(log,
                         $"[{DateTime.Now}] Paint error: {ex}\n");

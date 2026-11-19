@@ -51,7 +51,22 @@ namespace VideoRename
                     return new RenameResult { ok = false, msg = "重命名失败: " + ErrorMessages.Friendly(FileOperations.LastError) };
                 }
                 Logger.Info($"重命名成功：{videoPath} -> {newPath}");
-                return new RenameResult { ok = true, newPath = newPath };
+
+                // 主文件改名成功后才搬同名附属文件（书签/字幕/图片）：
+                // 顺序反过来会出现"书签跟了名、视频没跟"的半截状态。
+                // 附属文件失败不回滚主改名 —— 视频已按模板命名，只为书签退回去更让用户困惑。
+                var result = new RenameResult { ok = true, newPath = newPath };
+                try
+                {
+                    SidecarMoveResult side = SidecarFiles.MoveAlong(videoPath, newPath);
+                    result.movedSidecars = side.Moved;
+                    result.sidecarIssues = side.Issues;
+                }
+                catch (Exception sideEx)
+                {
+                    Logger.Warn($"附属文件处理异常：{sideEx.Message}");
+                }
+                return result;
             }
             catch (Exception ex)
             {

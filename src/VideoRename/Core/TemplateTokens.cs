@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text.RegularExpressions;
@@ -15,7 +15,9 @@ namespace VideoRename
             ("清晰度P", "{resolutionP}"),
             ("清晰度等级", "{resolution}"),
             ("时长", "{duration}"),
-            ("年月日", "{date}")
+            ("年月日", "{date}"),
+            ("帧数", "{frames}"),
+            ("帧率", "{fps}")
         };
 
         public static string[] GetFieldLabels()
@@ -23,11 +25,6 @@ namespace VideoRename
             string[] labels = new string[Fields.Length];
             for (int i = 0; i < Fields.Length; i++) labels[i] = Fields[i].Label;
             return labels;
-        }
-
-        public static string[] GetSeparatorLabels()
-        {
-            return new[] { "-", "_", "空格" };
         }
 
         public static string ToTemplate(string display)
@@ -55,6 +52,8 @@ namespace VideoRename
                 .Replace("{resolutionP}", "清晰度P")
                 .Replace("{resolution}", "清晰度等级")
                 .Replace("{duration}", "时长")
+                .Replace("{frames}", "帧数")
+                .Replace("{fps}", "帧率")
                 .Replace("{date}", "年月日");
         }
 
@@ -85,30 +84,13 @@ namespace VideoRename
                 .Replace("}}", "}")
                 .Replace("{resolution}-{duration}", "{resolutionP}-{duration}");
 
-            result = Regex.Replace(result, @"(\{(?:name|ext|size|resolutionP|resolution|duration|date)\})(\{(?:name|ext|size|resolutionP|resolution|duration|date)\})", "-");
+            result = Regex.Replace(result, @"(\{(?:name|ext|size|resolutionP|resolution|duration|frames|fps|date)\})(\{(?:name|ext|size|resolutionP|resolution|duration|frames|fps|date)\})", "-");
 
             // Strip trailing separators
             while (result.Length > 0 && (result[result.Length - 1] == '-' || result[result.Length - 1] == '_' || result[result.Length - 1] == ' '))
                 result = result.Substring(0, result.Length - 1);
 
             return result;
-        }
-        public static string ResolveTemplate(string template, string nameWithoutExt, string ext, string size, string resolutionLevel, string resolutionP, double durationSeconds)
-        {
-            string date = DateTime.Now.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
-            string duration = FormatDuration(durationSeconds);
-
-            if (template == null)
-                return "";
-
-            return template
-                .Replace("{name}", nameWithoutExt ?? "")
-                .Replace("{ext}", (ext ?? "").TrimStart('.'))
-                .Replace("{size}", size ?? "")
-                .Replace("{resolutionP}", resolutionP ?? "")
-                .Replace("{resolution}", resolutionLevel ?? "")
-                .Replace("{duration}", duration)
-                .Replace("{date}", date);
         }
 
         public static string FormatDuration(double sec)

@@ -36,3 +36,11 @@ jobs:
 
       - name: 跑测试
         run: dotnet test VideoRename.sln -c Debug --no-build --logger "console;verbosity=normal"
+
+      # 只做冒烟：确认 publish 通道能产出 exe。
+      # 便携包完整性（ffmpeg/ffprobe 是否真的进了包）由本地 build-portable.ps1 在打包后逐项断言——
+      # CI 上没有 ffmpeg，这里验不了那一项，别把承诺漏到这里。
+      - name: publish 冒烟
+        run: |
+          dotnet publish src/VideoRename/VideoRename.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish-smoke
+          if (-not (Test-Path "publish-smoke/VideoRename.exe")) { throw "publish 产物缺少 VideoRename.exe" }

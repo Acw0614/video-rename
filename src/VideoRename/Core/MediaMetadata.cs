@@ -189,5 +189,78 @@ namespace VideoRename
             return null;
         }
 
+        /// <summary>
+        /// 读取视频帧信息（{frames} 总帧数与 {fps} 帧率共用这一次 ffprobe）：
+        /// 总帧数优先 nb_frames（MP4 常有；MKV/Matroska 常报 N/A），缺失时用 duration × avg_frame_rate 估算；
+        /// 帧率取 avg_frame_rate（r_frame_rate 兜底）。两项都可能为 null = 无法解析。
+        /// </summary>
+        public static (long? Frames, double? Fps) ReadFrameInfo(string ffprobe, string file)
+        {
+            long? nbFrames = null;
+            double fps = 0;
+
+            try
+            {
+                string args = string.Format("-v quiet -select_streams V -show_entries stream=nb_frames,avg_frame_rate,r_frame_rate:format=duration -of json \"{0}\"", file);
+                var result = MediaProcessRunner.Run(ffprobe, args, TimeSpan.FromSeconds(5));
+                if (result.TimedOut || result.Canceled) return (null, null);
+
+                using (JsonDocument doc = JsonDocument.Parse(result.StandardOutput))
+                {
+                    JsonElement root = doc.RootElement;
+
+                    double duration = 0;
+                    if (root.TryGetProperty("format", out var fmt) &&
+                        fmt.TryGetProperty("duration", out var durEl) &&
+                        double.TryParse(durEl.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double d) && d > 0)
+                        duration = d;
+
+                    // -select_streams V 只选非附件的视频流（封面附件不算），取第一个即可
+                    if (root.TryGetProperty("streams", out var streams))
+                    {
+                        foreach (var el in streams.EnumerateArray())
+                        {
+                            if (nbFrames == null &&
+                                el.TryGetProperty("nb_frames", out var nbEl) &&
+                                long.TryParse(nbEl.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long n) && n > 0)
+                                nbFrames = n;
+
+                            if (fps <= 0)
+                            {
+                                if (el.TryGetProperty("avg_frame_rate", out var avgEl))
+                                    fps = ParseRational(avgEl.GetString());
+                                if (fps <= 0 && el.TryGetProperty("r_frame_rate", out var rEl))
+                                    fps = ParseRational(rEl.GetString());
+                            }
+
+                            if (nbFrames != null && fps > 0) break;
+                        }
+                    }
+
+                    if (nbFrames == null && fps > 0 && duration > 0)
+                        nbFrames = (long)Math.Round(duration * fps);
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"ffprobe帧信息读取失败：{Path.GetFileName(file)}: {ex.Message}");
+            }
+
+            return (nbFrames, fps > 0 ? fps : (double?)null);
+        }
+
+        private static double ParseRational(string s)
+        {
+            // ffprobe 的帧率是 "30000/1001" 形式的有理数
+            if (string.IsNullOrEmpty(s)) return 0;
+            var parts = s.Split('/');
+            if (parts.Length == 2 &&
+                double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double num) &&
+                double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double den) &&
+                den != 0)
+                return num / den;
+            return 0;
+        }
+
     }
 }

@@ -23,5 +23,14 @@ namespace VideoRename.Tests
         {
             Assert.Equal("{size}-{resolutionP}-{duration}", TemplateTokens.NormalizeTemplate("[{size}-{resolution}-{duration}]"));
         }
+
+        [Fact]
+        public void ToDisplay_MapsFramesToken_AndMenuShowsIt()
+        {
+            Assert.Equal("帧数", TemplateTokens.ToDisplay("{frames}"));
+            Assert.Contains("帧数", TemplateTokens.GetFieldLabels());
+            Assert.Equal("帧率", TemplateTokens.ToDisplay("{fps}"));
+            Assert.Contains("帧率", TemplateTokens.GetFieldLabels());
+        }
     }
 }

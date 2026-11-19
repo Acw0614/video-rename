@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using VideoRename;
+using Xunit;
 
 [assembly: Xunit.CollectionBehavior(DisableTestParallelization = true)]
 
@@ -123,6 +124,7 @@ namespace VideoRename.Tests
         private static readonly UTF8Encoding NoBom = new UTF8Encoding(false);
         private readonly IMediaProcessRunner savedRunner;
         private readonly int? savedRetryDelay;
+        private readonly int? savedSidecarRetryDelay;
 
         public string Dir { get; }
         public string Ffprobe { get; }
@@ -149,6 +151,10 @@ namespace VideoRename.Tests
             // 文件被锁的用例会走 ReplaceWithRetry，生产节奏是 19 × 750ms ≈ 14 秒。
             savedRetryDelay = FileOperations.RetryDelayMsOverride;
             FileOperations.RetryDelayMsOverride = 1;
+
+            // 附属文件跟随失败也走重试（生产 3 × 200ms）；测试同样压到 1ms。
+            savedSidecarRetryDelay = SidecarFiles.RetryDelayMsOverride;
+            SidecarFiles.RetryDelayMsOverride = 1;
         }
 
         public string WriteVideo(string name, string streamJson)
@@ -166,6 +172,14 @@ namespace VideoRename.Tests
             return path;
         }
 
+        // 附属文件测试只关心扩展名与主文件名，内容随便写点。
+        public string WriteFile(string name, string content = "sidecar")
+        {
+            string path = Path.Combine(Dir, name);
+            File.WriteAllText(path, content, NoBom);
+            return path;
+        }
+
         public string WriteImageBytes(string name, byte[] content)
         {
             string path = Path.Combine(Dir, name);
@@ -174,6 +188,13 @@ namespace VideoRename.Tests
         }
 
         public string StreamJson(params StreamSpec[] streams)
+        {
+            return StreamJson(null, streams);
+        }
+
+        // formatDuration：ffprobe json 里 format 节的 duration，
+        // 供「帧数」的 duration × 帧率 回退路径测试（MKV 常缺 nb_frames）
+        public string StreamJson(double? formatDuration, params StreamSpec[] streams)
         {
             var list = new List<object>();
             foreach (var s in streams)
@@ -188,9 +209,20 @@ namespace VideoRename.Tests
                 };
                 if (s.AttachedPic)
                     stream["disposition"] = new Dictionary<string, object> { ["attached_pic"] = 1 };
+                if (s.NbFrames >= 0)
+                    stream["nb_frames"] = s.NbFrames.ToString();
+                if (!string.IsNullOrEmpty(s.AvgFrameRate))
+                    stream["avg_frame_rate"] = s.AvgFrameRate;
                 list.Add(stream);
             }
             var doc = new Dictionary<string, object> { ["streams"] = list };
+            if (formatDuration.HasValue)
+            {
+                doc["format"] = new Dictionary<string, object>
+                {
+                    ["duration"] = formatDuration.Value.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture)
+                };
+            }
             return JsonSerializer.Serialize(doc);
         }
 
@@ -198,6 +230,7 @@ namespace VideoRename.Tests
         {
             MediaProcessRunner.Current = savedRunner;
             FileOperations.RetryDelayMsOverride = savedRetryDelay;
+            SidecarFiles.RetryDelayMsOverride = savedSidecarRetryDelay;
             try { Directory.Delete(Dir, true); } catch { }
         }
     }
@@ -210,8 +243,11 @@ namespace VideoRename.Tests
         public int Width { get; }
         public int Height { get; }
         public bool AttachedPic { get; }
+        // 帧数测试用：ffprobe json 里 nb_frames/avg_frame_rate 都是字符串
+        public long NbFrames { get; }
+        public string AvgFrameRate { get; }
 
-        public StreamSpec(int index, string codecType, string codecName, int width = 0, int height = 0, bool attachedPic = false)
+        public StreamSpec(int index, string codecType, string codecName, int width = 0, int height = 0, bool attachedPic = false, long nbFrames = -1, string avgFrameRate = null)
         {
             Index = index;
             CodecType = codecType;
@@ -219,12 +255,42 @@ namespace VideoRename.Tests
             Width = width;
             Height = height;
             AttachedPic = attachedPic;
+            NbFrames = nbFrames;
+            AvgFrameRate = avgFrameRate;
         }
 
-        public static StreamSpec Video(int index, string codecName, int width, int height, bool attachedPic = false)
-            => new StreamSpec(index, "video", codecName, width, height, attachedPic);
+        public static StreamSpec Video(int index, string codecName, int width, int height, bool attachedPic = false, long nbFrames = -1, string avgFrameRate = null)
+            => new StreamSpec(index, "video", codecName, width, height, attachedPic, nbFrames, avgFrameRate);
 
         public static StreamSpec Audio(int index, string codecName)
             => new StreamSpec(index, "audio", codecName);
+    }
+
+    // 需要碰 Form / Control 的测试统一走这里：WinForms 要求 STA 线程。
+    // 断言失败会带着原始堆栈抛回调用方，不会被超时吞掉。
+    internal static class UiScenario
+    {
+        internal static void Run(Action scenario, int timeoutSeconds = 20)
+        {
+            Exception failure = null;
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    scenario();
+                }
+                catch (Exception ex)
+                {
+                    failure = ex;
+                }
+            });
+
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+
+            Assert.True(thread.Join(TimeSpan.FromSeconds(timeoutSeconds)), "界面测试超时");
+            if (failure != null)
+                throw new Xunit.Sdk.XunitException(failure.ToString());
+        }
     }
 }

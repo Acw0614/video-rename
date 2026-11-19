@@ -1,0 +1,20 @@
+# 行尾统一策略：仓库内一律 LF，检出时由 Git 按平台转换（Windows 上 checkout 也是 LF，提交归一为 LF）
+# 背景：autocrlf=true 是 Git for Windows 的机器级安装默认，换台机器行为就变；
+# 用 .gitattributes 把规则钉在仓库里，所有人、所有 CI 一致。
+* text=auto eol=lf
+
+# Windows 批处理必须 CRLF，否则 cmd 可能不执行
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# 二进制文件明确排除，防止被当文本改写
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.pbf binary
+*.zip binary
+*.mp4 binary
+*.mkv binary

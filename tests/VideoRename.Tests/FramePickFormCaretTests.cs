@@ -8,6 +8,9 @@ using Xunit;
 
 namespace VideoRename.Tests
 {
+    // 与 FramePickFormLivePreviewTests 同属一个 collection：这两个测试都要弹 TopMost 窗体抢前台焦点，
+    // xUnit 默认并行跑不同测试类，会让彼此读不到自己的 hwndFocus → 随机变红。
+    [Collection("FramePickFormUi")]
     public class FramePickFormCaretTests
     {
         private const int WM_KEYDOWN = 0x0100;

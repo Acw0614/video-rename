@@ -35,6 +35,10 @@ namespace VideoRename
                 coverMode = true;
                 images.Add(config.CoverImage);
             }
+            // 模板字符串必须在 UI 线程先取快照：下面 Task.Run 的循环会反复用它，
+            // 在后台循环里读 tplBox.Template 是跨线程摸 UI；而且批量中途改模板会漏进批次，
+            // 同一次运行改出两种名字。拍下快照，整轮用同一个模板。
+            string template = tplBox.Template;
             SaveConfig();
             SetRunButtonState(running: true);
             SetStatus(coverMode ? "正在替换封面并重命名…" : "正在重命名…", Theme.Text);
@@ -42,6 +46,9 @@ namespace VideoRename
             {
                 int num = 0;
                 int num2 = 0;
+                // 累积"旧路径→新路径"：封面图被当附属文件搬走后，images 里记的还是旧路径，
+                // 每次取封面都要先过这张表，否则第二个视频开始就 SetCover 找不到文件。
+                List<KeyValuePair<string, string>> movedSidecars = new List<KeyValuePair<string, string>>();
                 for (int i = 0; i < videos.Count; i++)
                 {
                     VideoItem v = videos[i];
@@ -49,6 +56,7 @@ namespace VideoRename
                     if (coverMode)
                     {
                         string text2 = ((images.Count == 1) ? images[0] : ((images.Count == videos.Count) ? images[i] : null));
+                        text2 = SidecarFiles.ResolvePath(movedSidecars, text2);
                         if (text2 == null)
                         {
                             UpdateStatus(v, "封面：图片数量需为1或等于视频数", Theme.Err);
@@ -63,15 +71,22 @@ namespace VideoRename
                         }
                         text = "封面已更新";
                     }
-                    RenameResult renameResult = RenameOne(v.path);
+                    RenameResult renameResult = RenameOne(v.path, template);
                     if (renameResult.ok)
                     {
                         num++;
                         string msg = ((text.Length > 0) ? $"{text} → 已重命名" : "已重命名");
-                        UpdateStatus(v, msg, Theme.Ok);
+                        if (renameResult.sidecarIssues != null && renameResult.sidecarIssues.Count > 0)
+                        {
+                            // 改名成功了，但书签/字幕没跟上 —— 必须说出来：PotPlayer 靠同名认书签，
+                            // 不说就是"看起来一切正常、书签静默失效"。
+                            msg += $"，但附属文件未跟随：{string.Join("、", renameResult.sidecarIssues)}";
+                        }
+                        UpdateStatus(v, msg, (renameResult.sidecarIssues != null && renameResult.sidecarIssues.Count > 0) ? Theme.Gold : Theme.Ok);
                         v.path = renameResult.newPath;
                         v.name = Path.GetFileName(renameResult.newPath);
                         bool withCover = coverMode;
+                        SyncSidecarReferences(renameResult.movedSidecars, movedSidecars);
                         try
                         {
                             UiThread.InvokeAsync(this, delegate
@@ -106,6 +121,61 @@ namespace VideoRename
         }
 
 
+        /// <summary>
+        /// 附属文件（书签/字幕/图片）跟着视频改名之后，把所有"记住了旧路径"的地方同步过去：
+        /// 累积表（后续视频的封面路径靠它解析）、默认封面配置、图片卡片。
+        /// 漏掉哪一处，哪一处就指向一个已经不存在的文件。
+        /// 线程约定：累积表在调用线程同步更新（批量循环的下一轮立刻要用）；
+        /// 其余全部投递到 UI 线程执行，避免与 AddFiles / RemoveCard 并发增删 items 打架。
+        /// </summary>
+        /// <param name="moved">本次搬迁的「旧路径→新路径」清单</param>
+        /// <param name="accumulated">整轮运行的累积表（封面路径靠它解析）；卡片改名传 null</param>
+        internal void SyncSidecarReferences(List<KeyValuePair<string, string>> moved, List<KeyValuePair<string, string>> accumulated = null)
+        {
+            if (moved == null || moved.Count == 0) return;
+            // accumulated 累积表只有批量后台线程读写，必须在调用线程同步更新：
+            // 下一轮视频取封面路径要靠它解析，推迟到 UI 线程就会落后于循环。
+            accumulated?.AddRange(moved);
+
+            // 其余状态（items / cards / config）的读写方都在 UI 线程（AddFiles、RemoveCard、
+            // ConfigForm），而本方法通常从后台线程调来 —— List 不是线程安全的，
+            // 后台遍历 items 会和并发的增删互踩，所以全部投递到 UI 线程做。
+            UiThread.InvokeAsync(this, delegate
+            {
+                try
+                {
+                    if (moved.Any(kv => string.Equals(config.CoverImage, kv.Key, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        config.CoverImage = SidecarFiles.ResolvePath(moved, config.CoverImage);
+                        config.Save();
+                        Logger.Info($"默认封面路径已随附属文件改名：{config.CoverImage}");
+                    }
+
+                    foreach (VideoItem it in items.Where((VideoItem it) => it.isImage).ToList())
+                    {
+                        string resolved = SidecarFiles.ResolvePath(moved, it.path);
+                        if (!string.Equals(resolved, it.path, StringComparison.OrdinalIgnoreCase))
+                        {
+                            it.path = resolved;
+                            it.name = Path.GetFileName(resolved);
+                            foreach (CardControl card in cards)
+                            {
+                                if (card.Item == it)
+                                {
+                                    card.RefreshMeta();
+                                }
+                            }
+                        }
+                    }
+                }
+                catch (Exception syncEx)
+                {
+                    Logger.Warn($"附属文件路径同步失败：{syncEx.Message}");
+                }
+            });
+        }
+
+
         private void RestoreAllCovers()
         {
             List<VideoItem> videos = items.Where((VideoItem it) => !it.isImage).ToList();
@@ -118,12 +188,12 @@ namespace VideoRename
             string ffmpeg = Media.FindTool("ffmpeg.exe");
             if (ffmpeg == null)
             {
-                SetStatus("未找到 ffmpeg.exe，无法提取首帧封面", Theme.Err);
+                SetStatus("未找到 ffmpeg.exe，无法重置封面", Theme.Err);
                 return;
             }
 
             SetRunButtonState(running: true);
-            SetStatus("正在删除所有视频封面…", Theme.Text);
+            SetStatus("正在重置所有视频封面…", Theme.Text);
 
             _ = Task.Run(() =>
             {
@@ -139,7 +209,7 @@ namespace VideoRename
                         if (tmpFrame == null)
                         {
                             fail++;
-                            UpdateStatus(v, "提取首帧失败: " + frameErr, Theme.Err);
+                            UpdateStatus(v, "提取画面失败: " + frameErr, Theme.Err);
                             continue;
                         }
 
@@ -150,7 +220,7 @@ namespace VideoRename
                         if (success)
                         {
                             ok++;
-                            UpdateStatus(v, "首帧封面已设置", Theme.Ok);
+                            UpdateStatus(v, "封面已重置", Theme.Ok);
                             UiThread.InvokeAsync(this, delegate
                             {
                                 foreach (CardControl card in cards)
@@ -399,14 +469,18 @@ namespace VideoRename
         }
 
 
-        private RenameResult RenameOne(string file)
+        private RenameResult RenameOne(string file, string template)
         {
-            RenameResult serviceResult = RenameService.ProcessFile(file, tplBox.Template);
+            // template 是 RunAll 在 UI 线程拍的快照；这里跑在后台，不再回读 tplBox
+            RenameResult serviceResult = RenameService.ProcessFile(file, template);
             return new RenameResult
             {
                 ok = serviceResult.ok,
                 newPath = serviceResult.newPath,
-                msg = serviceResult.ok ? "→ 已重命名" : serviceResult.msg
+                msg = serviceResult.ok ? "→ 已重命名" : serviceResult.msg,
+                // 这两个字段丢了，封面路径和图片卡片就会指向已经不存在的文件
+                movedSidecars = serviceResult.movedSidecars,
+                sidecarIssues = serviceResult.sidecarIssues
             };
         }
     }

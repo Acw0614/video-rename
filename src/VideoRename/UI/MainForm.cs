@@ -1,4 +1,4 @@
-﻿// VideoRename, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null
+// VideoRename, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null
 // VideoRename.MainForm
 using System;
 using System.Collections.Generic;
@@ -20,7 +20,13 @@ namespace VideoRename
 
     internal partial class MainForm : Form
     {
-        private const string APP_VERSION = "v1.5";
+        // 版本号唯一真相源是 csproj 的 <Version>；这里从程序集读出 major.minor 显示。
+        // 之前是硬编码 "v1.5"，csproj 里却是 1.0.0——两边各说各话。
+        private static readonly string APP_VERSION = "v" + (typeof(MainForm).Assembly.GetName().Version?.ToString(2) ?? "?");
+
+        // 批量/抽帧运行中标志（由 SetRunButtonState 维护）：处理期间挡下"移除/清空卡片"，
+        // 否则 RemoveCard 里的 KillAllTracked 会把正在跑的 ffmpeg 全部杀掉。
+        private volatile bool batchRunning;
 
         private const int WM_NCLBUTTONDOWN = 161;
 
@@ -99,7 +105,7 @@ namespace VideoRename
             Text = "淮 · Video Rename";
             base.Size = AdaptSize(880, 640);
             MinimumSize = new Size(560, 500);
-            base.StartPosition = FormStartPosition.CenterScreen;
+            WindowPlacement.Apply(config, this);
             base.FormBorderStyle = FormBorderStyle.None;
             BackColor = Theme.BG;
             Font = new Font("Microsoft YaHei UI", 9f);
@@ -123,6 +129,8 @@ namespace VideoRename
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            WindowPlacement.Capture(config, this);
+            config.Save();
             ProcessTracker.KillAllTracked();
             base.OnFormClosing(e);
         }
