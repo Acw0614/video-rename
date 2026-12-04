@@ -136,7 +136,7 @@ namespace VideoRename
         }
 
 
-        private void SetStatus(string msg, Color c)
+        internal void SetStatus(string msg, Color c)
         {
             UiThread.InvokeAsync(this, delegate
             {
@@ -205,7 +205,8 @@ namespace VideoRename
 
         private void SaveConfig()
         {
-            config.NameTemplate = tplBox.Template;
+            // 主页命名栏只存 ListTemplate；设置页的 NameTemplate（右键/拖图标批量用）不被这里牵动
+            config.ListTemplate = tplBox.Template;
             config.Save();
         }
 
@@ -251,7 +252,7 @@ namespace VideoRename
                 config.NameTemplate = configForm.NameTemplate;
                 config.CoverImage = configForm.CoverImage;
                 config.Save();
-                tplBox.Display = TemplateTokens.ToDisplay(config.NameTemplate);
+                // 设置页模板只管右键/拖图标批量，不再回写主页命名栏（两套模板独立）
                 SetStatus("配置已保存：拖视频到程序图标即可按此处理", Theme.Ok);
             }
         }

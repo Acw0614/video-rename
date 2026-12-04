@@ -225,7 +225,7 @@ namespace VideoRename
            {
                BackColor = Theme.Panel
            };
-           tplBox.Display = TemplateTokens.ToDisplay(config.NameTemplate);
+           tplBox.Display = TemplateTokens.ToDisplay(config.ListTemplate);
            tplBox.Changed += (s, e) => SaveConfig();
            tplBorder.Controls.Add(tplBox);
            btnRun = new Button

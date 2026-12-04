@@ -134,6 +134,55 @@ namespace VideoRename
         }
 
         private TextBox editNameBox;
+
+        // 粘贴兜底：文字→默认粘贴；文件（资源管理器复制）→贴入第一个文件的主名，其余格式不动作。
+        // originalName：框打开时预填的主名。框内容仍等于原主名（用户还没动过）时粘贴=整体替换——
+        // 右键点开菜单会让原生 TextBox 把选区塌缩成光标，默认粘贴会变成在原名后追加，
+        // 用户报的「双击后粘贴，原文件名变成两份」正是这个路径（剪贴板里恰好是原主名时得 abcabc）。
+        // 用户已编辑过则维持普通粘贴语义（替换选区/光标处插入）。
+        // 文字粘贴会先剥掉尾部的已知视频/图片扩展名：用户实际粘贴的是带扩展名的全名（如 下载_2.mp4），
+        // 框只收主名——不剥的话提交时「已带扩展名不重复拼」会把全名原样当主名，拼出 下载_2.mp4下载_2.mp4。
+        // 返回实际走的分支（「文字」/「文件主名」/「图片」/「空」），供状态栏诊断显示
+        internal static string PasteClipboardInto(TextBox box, string originalName)
+        {
+            if (box == null) return "无";
+            bool untouched = !string.IsNullOrEmpty(originalName)
+                && string.Equals(box.Text, originalName, StringComparison.Ordinal);
+            if (Clipboard.ContainsText())
+            {
+                string text = StripTrailingKnownExt(Clipboard.GetText());
+                if (untouched) { box.Text = text; box.SelectAll(); }
+                else box.SelectedText = text;
+                return "文字";
+            }
+            if (Clipboard.ContainsFileDropList())
+            {
+                var files = Clipboard.GetFileDropList();
+                if (files.Count > 0)
+                {
+                    string baseName = Path.GetFileNameWithoutExtension(files[0]);
+                    if (untouched) { box.Text = baseName; box.SelectAll(); }
+                    else box.SelectedText = baseName;
+                    return "文件主名";
+                }
+            }
+            if (Clipboard.ContainsImage()) return "图片";
+            return "空";
+        }
+
+        // 剥掉尾部的视频/图片扩展名（大小写不敏感）；无扩展名、点在开头、或尾部不是已知扩展名的（如 v1.2）原样返回
+        private static string StripTrailingKnownExt(string text)
+        {
+            string trimmed = text.Trim();
+            int dot = trimmed.LastIndexOf('.');
+            if (dot <= 0 || dot == trimmed.Length - 1) return trimmed;
+            string ext = trimmed.Substring(dot);
+            if (Media.VIDEO_EXT.Contains(ext, StringComparer.OrdinalIgnoreCase)
+                || Media.IMAGE_EXT.Contains(ext, StringComparer.OrdinalIgnoreCase))
+                return trimmed.Substring(0, dot);
+            return trimmed;
+        }
+
         private void StartEditName(MainForm owner)
         {
             if (Item.isImage) return;
@@ -156,10 +205,33 @@ namespace VideoRename
             {
                 if (e.KeyCode == Keys.Enter)
                 { e.SuppressKeyPress = true; CommitRename(owner); }
+                else if (e.Control && e.KeyCode == Keys.V)
+                {
+                    // Ctrl+V 兜底：剪贴板是文字走默认粘贴；是复制的文件（资源管理器 Ctrl+C）时贴入文件主名——
+                    // 纯 TextBox 遇到文件剪贴板会静默无反应，用户看起来就是「粘贴不了」
+                    e.SuppressKeyPress = true;
+                    string pasted = PasteClipboardInto(editNameBox, editNameBox.Text);
+                    owner?.SetStatus("粘贴：" + pasted, Theme.Dim);
+                }
                 else if (e.KeyCode == Keys.Escape)
-                { editNameBox.Visible = false; base.Controls.Remove(editNameBox); editNameBox.Dispose(); editNameBox = null; }
+                {
+                    editNameBox.Visible = false; base.Controls.Remove(editNameBox);
+                    editNameBox.ContextMenuStrip?.Dispose();
+                    editNameBox.Dispose(); editNameBox = null;
+                }
             };
-            editNameBox.LostFocus += (s, e) => CommitRename(owner);
+            // 右键菜单：WinForms TextBox 默认不带右键菜单，按资源管理器习惯右键粘贴会扑空
+            bool menuOpen = false;
+            var nameMenu = new ContextMenuStrip();
+            nameMenu.Items.Add("剪切", null, (s, e) => { if (editNameBox.SelectionLength > 0) { Clipboard.SetText(editNameBox.SelectedText); editNameBox.SelectedText = ""; owner?.SetStatus("已剪切选中文本", Theme.Dim); } });
+            nameMenu.Items.Add("复制", null, (s, e) => { if (editNameBox.SelectionLength > 0) { Clipboard.SetText(editNameBox.SelectedText); owner?.SetStatus("已复制选中文本", Theme.Dim); } });
+            nameMenu.Items.Add("粘贴", null, (s, e) => { string pasted = PasteClipboardInto(editNameBox, editNameBox.Text); owner?.SetStatus("粘贴：" + pasted, Theme.Dim); });
+            nameMenu.Items.Add("全选", null, (s, e) => editNameBox.SelectAll());
+            nameMenu.Opening += (s, e) => menuOpen = true;
+            nameMenu.Closed += (s, e) => { menuOpen = false; if (editNameBox != null && !editNameBox.IsDisposed) editNameBox.Focus(); };
+            editNameBox.ContextMenuStrip = nameMenu;
+            // 菜单打开期间焦点暂时离开输入框，不能当成「改名完成」把框关掉
+            editNameBox.LostFocus += (s, e) => { if (!menuOpen) CommitRename(owner); };
             base.Controls.Add(editNameBox);
             editNameBox.Focus();
             editNameBox.SelectAll();
@@ -172,6 +244,7 @@ namespace VideoRename
             string newBase = editNameBox.Text.Trim();   // 框里只有主名，扩展名不参与编辑
             editNameBox.Visible = false;
             base.Controls.Remove(editNameBox);
+            editNameBox.ContextMenuStrip?.Dispose();
             editNameBox.Dispose();
             editNameBox = null;
             lblName.Visible = true;

@@ -7,6 +7,10 @@ namespace VideoRename
     public class AppConfig
     {
         public string NameTemplate { get; set; } = TemplateTokens.DEFAULT_TEMPLATE;
+
+        // 主页命名栏的模板：只管应用内视频列表处理。
+        // 右键菜单/拖文件到图标的静默批量走 NameTemplate（设置页「命名模板」），两套互不牵扯。
+        public string ListTemplate { get; set; } = TemplateTokens.DEFAULT_TEMPLATE;
         public string CoverImage { get; set; } = "";
         public bool DarkMode { get; set; } = false;
 
@@ -78,6 +82,10 @@ namespace VideoRename
                     config.NameTemplate = TemplateTokens.DEFAULT_TEMPLATE;
                 }
                 config.NameTemplate = TemplateTokens.NormalizeTemplate(config.NameTemplate);
+
+                if (string.IsNullOrWhiteSpace(config.ListTemplate))
+                    config.ListTemplate = TemplateTokens.DEFAULT_TEMPLATE;
+                config.ListTemplate = TemplateTokens.NormalizeTemplate(config.ListTemplate);
                 return config;
             }
             catch

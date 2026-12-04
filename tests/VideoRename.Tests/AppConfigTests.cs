@@ -55,6 +55,33 @@ namespace VideoRename.Tests
             Assert.Equal("saved-template", JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(path)).NameTemplate);
         }
 
+        [Fact]
+        public void Load_BlankListTemplate_ResetsToDefault()
+        {
+            string path = Path.Combine(_dir, "blank", "config.json");
+            string directory = Path.GetDirectoryName(path);
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(path, JsonSerializer.Serialize(new AppConfig { NameTemplate = "list-template", ListTemplate = "" }));
+
+            AppConfig config = AppConfig.Load(path, null);
+
+            Assert.Equal("list-template", config.NameTemplate);
+            Assert.Equal(TemplateTokens.DEFAULT_TEMPLATE, config.ListTemplate);
+        }
+
+        [Fact]
+        public void Save_KeepsListTemplateIndependentFromNameTemplate()
+        {
+            string path = Path.Combine(_dir, "both", "config.json");
+            var config = new AppConfig { NameTemplate = "{size}-{duration}", ListTemplate = "{fps}-{frames}" };
+
+            config.Save(path);
+            AppConfig loaded = AppConfig.Load(path, null);
+
+            Assert.Equal("{size}-{duration}", loaded.NameTemplate);
+            Assert.Equal("{fps}-{frames}", loaded.ListTemplate);
+        }
+
         public void Dispose()
         {
             try { Directory.Delete(_dir, recursive: true); } catch { }

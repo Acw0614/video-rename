@@ -141,5 +141,82 @@ namespace VideoRename.Tests
                 Assert.DoesNotContain(".", box.Text);
             });
         }
+
+        /// <summary>
+        /// 用户报的 bug：双击改名时不能粘贴。WinForms TextBox 默认不带右键菜单，
+        /// 必须自带「粘贴」菜单；Ctrl+V 依赖 ShortcutsEnabled，不许被关掉。
+        /// </summary>
+        [Fact]
+        public void RenameBox_SupportsPaste()
+        {
+            RunSta(() =>
+            {
+                CardControl card = MakeCard(isImage: false);
+                typeof(CardControl).GetMethod("StartEditName", Private).Invoke(card, new object[] { null });
+                var box = (TextBox)typeof(CardControl).GetField("editNameBox", Private).GetValue(card);
+
+                Assert.True(box.ShortcutsEnabled, "改名框禁用了快捷键，Ctrl+V 会失效");
+                Assert.NotNull(box.ContextMenuStrip);
+
+                ToolStripItem paste = null;
+                foreach (ToolStripItem item in box.ContextMenuStrip.Items)
+                    if (item.Text == "粘贴") paste = item;
+                Assert.NotNull(paste);
+
+                Clipboard.SetText("新名字");
+                paste.PerformClick();          // 等价于用户右键→粘贴
+                Assert.Equal("新名字", box.Text);
+                Assert.True(box.Visible, "粘贴后改名框被意外关闭");
+            });
+        }
+
+        /// <summary>
+        /// 真机反馈：Ctrl+V「无反应」。剪贴板里是复制的文件（资源管理器 Ctrl+C）时
+        /// 剪贴板没有文字格式，纯 TextBox 静默忽略——兜底逻辑应贴入文件主名。
+        /// </summary>
+        [Fact]
+        public void PasteClipboardInto_FileDropClipboard_InsertsBaseName()
+        {
+            RunSta(() =>
+            {
+                var box = new TextBox { Text = "a" };
+                box.SelectAll();
+                var files = new System.Collections.Specialized.StringCollection { "E:\\素材\\我的视频.mp4" };
+                Clipboard.SetFileDropList(files);
+
+                CardControl.PasteClipboardInto(box, "a");
+
+                Assert.Equal("我的视频", box.Text);
+            });
+        }
+
+        [Fact]
+        public void PasteClipboardInto_TextClipboard_PastesText()
+        {
+            RunSta(() =>
+            {
+                var box = new TextBox { Text = "a" };
+                box.SelectAll();
+                Clipboard.SetText("新名字");
+
+                CardControl.PasteClipboardInto(box, "a");
+
+                Assert.Equal("新名字", box.Text);
+            });
+        }
+
+        [Fact]
+        public void PasteClipboardInto_EmptyClipboard_DoesNothing()
+        {
+            RunSta(() =>
+            {
+                var box = new TextBox { Text = "a" };
+                Clipboard.Clear();
+
+                CardControl.PasteClipboardInto(box, "a");
+
+                Assert.Equal("a", box.Text);
+            });
+        }
     }
 }
