@@ -218,5 +218,73 @@ namespace VideoRename.Tests
                 Assert.Equal("a", box.Text);
             });
         }
+
+        /// <summary>
+        /// 剥扩展名（经 PasteClipboardInto 测，StripTrailingKnownExt 是 private）：
+        /// 剪贴板是带扩展名的全名时，框里只收主名。
+        /// </summary>
+        [Fact]
+        public void PasteClipboardInto_TextWithKnownExt_StripsExtension()
+        {
+            RunSta(() =>
+            {
+                var box = new TextBox { Text = "旧名" };
+                box.SelectAll();
+                Clipboard.SetText("下载_2.mp4");
+
+                CardControl.PasteClipboardInto(box, "旧名");
+
+                Assert.Equal("下载_2", box.Text);
+            });
+        }
+
+        /// <summary>
+        /// 回归：开框后用户已改过框内容再粘贴，应在光标处插入，不能整框替换。
+        /// 旧代码把 editNameBox.Text 当 originalName 传，untouched 恒为真，
+        /// 改过的内容会被这次粘贴整体吃掉（本例旧行为会得到「新片」）。
+        /// 走真实右键菜单路径测，才能覆盖调用点传参，不只测 PasteClipboardInto 本身。
+        /// </summary>
+        [Fact]
+        public void RenameBox_PasteAfterEdit_InsertsAtCursorInsteadOfReplacingAll()
+        {
+            RunSta(() =>
+            {
+                CardControl card = MakeCard(isImage: false);   // a.mkv -> 框里是 "a"
+                typeof(CardControl).GetMethod("StartEditName", Private).Invoke(card, new object[] { null });
+                var box = (TextBox)typeof(CardControl).GetField("editNameBox", Private).GetValue(card);
+
+                // 用户先改框内容：a -> 下载_2x，光标移到末尾
+                box.Text = "下载_2x";
+                box.SelectionStart = box.Text.Length;
+                box.SelectionLength = 0;
+
+                Clipboard.SetText("新片.mkv");
+                ToolStripItem paste = null;
+                foreach (ToolStripItem item in box.ContextMenuStrip.Items)
+                    if (item.Text == "粘贴") paste = item;
+                Assert.NotNull(paste);
+                paste.PerformClick();
+
+                Assert.Equal("下载_2x新片", box.Text);
+            });
+        }
+
+        /// <summary>
+        /// 剥扩展名不误伤：尾部不是已知视频/图片扩展名（如 v1.2）原样保留。
+        /// </summary>
+        [Fact]
+        public void PasteClipboardInto_TextWithUnknownDotSuffix_KeepsAsIs()
+        {
+            RunSta(() =>
+            {
+                var box = new TextBox { Text = "旧名" };
+                box.SelectAll();
+                Clipboard.SetText("v1.2");
+
+                CardControl.PasteClipboardInto(box, "旧名");
+
+                Assert.Equal("v1.2", box.Text);
+            });
+        }
     }
 }

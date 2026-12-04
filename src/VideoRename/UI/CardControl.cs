@@ -135,6 +135,11 @@ namespace VideoRename
 
         private TextBox editNameBox;
 
+        // 开框时预填的原始主名（创建框那一刻拍快照）。粘贴的 untouched 判断必须用它——
+        // 不能用 editNameBox.Text 当 originalName：调用时它恒等于框内容，untouched 恒为真，
+        // 用户改过框内容后再粘贴也会整框替换，插入语义失效。
+        private string editOriginalName;
+
         // 粘贴兜底：文字→默认粘贴；文件（资源管理器复制）→贴入第一个文件的主名，其余格式不动作。
         // originalName：框打开时预填的主名。框内容仍等于原主名（用户还没动过）时粘贴=整体替换——
         // 右键点开菜单会让原生 TextBox 把选区塌缩成光标，默认粘贴会变成在原名后追加，
@@ -170,6 +175,14 @@ namespace VideoRename
             return "空";
         }
 
+        // 图片剪贴板进改名框不动作是设计使然（文件名框只收文字，图片没法拼进名字里），
+        // 但只显示「粘贴：图片」用户会以为粘贴坏了——状态栏必须说清没动、为什么没动。
+        private static string PasteStatus(string pasted)
+        {
+            if (pasted == "图片") return "粘贴：图片无法粘贴到改名框（改名框只收文字）";
+            return "粘贴：" + pasted;
+        }
+
         // 剥掉尾部的视频/图片扩展名（大小写不敏感）；无扩展名、点在开头、或尾部不是已知扩展名的（如 v1.2）原样返回
         private static string StripTrailingKnownExt(string text)
         {
@@ -187,12 +200,13 @@ namespace VideoRename
         {
             if (Item.isImage) return;
             if (editNameBox != null && editNameBox.Visible) return;
+            editOriginalName = Path.GetFileNameWithoutExtension(Item.name);
             editNameBox = new TextBox
             {
                 // 只编辑主名：扩展名不进框、不可改——与资源管理器 F2 行为一致。
                 // 之前预填完整文件名，用户保留 .mp4 提交会拼出 t1.mp4.mp4（双扩展名），
                 // 再处理一次就累积出双【】——用户报的误会正是从这里来的
-                Text = Path.GetFileNameWithoutExtension(Item.name),
+                Text = editOriginalName,
                 Font = lblName.Font,
                 ForeColor = lblName.ForeColor,
                 BackColor = Color.White,
@@ -210,14 +224,14 @@ namespace VideoRename
                     // Ctrl+V 兜底：剪贴板是文字走默认粘贴；是复制的文件（资源管理器 Ctrl+C）时贴入文件主名——
                     // 纯 TextBox 遇到文件剪贴板会静默无反应，用户看起来就是「粘贴不了」
                     e.SuppressKeyPress = true;
-                    string pasted = PasteClipboardInto(editNameBox, editNameBox.Text);
-                    owner?.SetStatus("粘贴：" + pasted, Theme.Dim);
+                    string pasted = PasteClipboardInto(editNameBox, editOriginalName);
+                    owner?.SetStatus(PasteStatus(pasted), Theme.Dim);
                 }
                 else if (e.KeyCode == Keys.Escape)
                 {
                     editNameBox.Visible = false; base.Controls.Remove(editNameBox);
                     editNameBox.ContextMenuStrip?.Dispose();
-                    editNameBox.Dispose(); editNameBox = null;
+                    editNameBox.Dispose(); editNameBox = null; editOriginalName = null;
                 }
             };
             // 右键菜单：WinForms TextBox 默认不带右键菜单，按资源管理器习惯右键粘贴会扑空
@@ -225,7 +239,7 @@ namespace VideoRename
             var nameMenu = new ContextMenuStrip();
             nameMenu.Items.Add("剪切", null, (s, e) => { if (editNameBox.SelectionLength > 0) { Clipboard.SetText(editNameBox.SelectedText); editNameBox.SelectedText = ""; owner?.SetStatus("已剪切选中文本", Theme.Dim); } });
             nameMenu.Items.Add("复制", null, (s, e) => { if (editNameBox.SelectionLength > 0) { Clipboard.SetText(editNameBox.SelectedText); owner?.SetStatus("已复制选中文本", Theme.Dim); } });
-            nameMenu.Items.Add("粘贴", null, (s, e) => { string pasted = PasteClipboardInto(editNameBox, editNameBox.Text); owner?.SetStatus("粘贴：" + pasted, Theme.Dim); });
+            nameMenu.Items.Add("粘贴", null, (s, e) => { string pasted = PasteClipboardInto(editNameBox, editOriginalName); owner?.SetStatus(PasteStatus(pasted), Theme.Dim); });
             nameMenu.Items.Add("全选", null, (s, e) => editNameBox.SelectAll());
             nameMenu.Opening += (s, e) => menuOpen = true;
             nameMenu.Closed += (s, e) => { menuOpen = false; if (editNameBox != null && !editNameBox.IsDisposed) editNameBox.Focus(); };
@@ -247,6 +261,7 @@ namespace VideoRename
             editNameBox.ContextMenuStrip?.Dispose();
             editNameBox.Dispose();
             editNameBox = null;
+            editOriginalName = null;
             lblName.Visible = true;
             string oldBase = Path.GetFileNameWithoutExtension(Item.name);
             if (string.IsNullOrEmpty(newBase) || newBase == oldBase) return;
