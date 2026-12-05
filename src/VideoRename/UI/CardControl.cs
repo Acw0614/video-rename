@@ -153,26 +153,44 @@ namespace VideoRename
             if (box == null) return "无";
             bool untouched = !string.IsNullOrEmpty(originalName)
                 && string.Equals(box.Text, originalName, StringComparison.Ordinal);
-            if (Clipboard.ContainsText())
+            // 剪贴板可能正被别的进程占住（常见：微信），Clipboard.* 会抛 ExternalException；
+            // 之前这里没重试也没提示，异常被全局 ThreadException 接管后只记日志，粘贴静默失败，
+            // Ctrl+V 和右键粘贴走同一条路所以一起失灵。重试几次，实在拿不到就明确告诉用户。
+            for (int attempt = 0; ; attempt++)
             {
-                string text = StripTrailingKnownExt(Clipboard.GetText());
-                if (untouched) { box.Text = text; box.SelectAll(); }
-                else box.SelectedText = text;
-                return "文字";
-            }
-            if (Clipboard.ContainsFileDropList())
-            {
-                var files = Clipboard.GetFileDropList();
-                if (files.Count > 0)
+                try
                 {
-                    string baseName = Path.GetFileNameWithoutExtension(files[0]);
-                    if (untouched) { box.Text = baseName; box.SelectAll(); }
-                    else box.SelectedText = baseName;
-                    return "文件主名";
+                    if (Clipboard.ContainsText())
+                    {
+                        string text = StripTrailingKnownExt(Clipboard.GetText());
+                        if (untouched) { box.Text = text; box.SelectAll(); }
+                        else box.SelectedText = text;
+                        return "文字";
+                    }
+                    if (Clipboard.ContainsFileDropList())
+                    {
+                        var files = Clipboard.GetFileDropList();
+                        if (files.Count > 0)
+                        {
+                            string baseName = Path.GetFileNameWithoutExtension(files[0]);
+                            if (untouched) { box.Text = baseName; box.SelectAll(); }
+                            else box.SelectedText = baseName;
+                            return "文件主名";
+                        }
+                    }
+                    if (Clipboard.ContainsImage()) return "图片";
+                    return "空";
+                }
+                catch (System.Runtime.InteropServices.ExternalException ex)
+                {
+                    if (attempt >= 4)
+                    {
+                        Logger.Warn($"改名框粘贴失败：剪贴板被占用（重试 5 次）：{ex.Message}");
+                        return "剪贴板忙";
+                    }
+                    System.Threading.Thread.Sleep(100);
                 }
             }
-            if (Clipboard.ContainsImage()) return "图片";
-            return "空";
         }
 
         // 图片剪贴板进改名框不动作是设计使然（文件名框只收文字，图片没法拼进名字里），
@@ -180,6 +198,7 @@ namespace VideoRename
         private static string PasteStatus(string pasted)
         {
             if (pasted == "图片") return "粘贴：图片无法粘贴到改名框（改名框只收文字）";
+            if (pasted == "剪贴板忙") return "粘贴：剪贴板正被别的程序占用，请稍后再试";
             return "粘贴：" + pasted;
         }
 
