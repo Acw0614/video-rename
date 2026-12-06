@@ -207,7 +207,15 @@ namespace VideoRename
            btnContext.FlatAppearance.BorderColor = Theme.Border;
            btnContext.Click += delegate
            {
-               ClearCardList();
+               // 上下文按钮：有选中卡片时是「移除选中」，否则是「清空列表」
+               if (cards.Any((CardControl c) => c.Selected))
+               {
+                   RemoveSelectedCards();
+               }
+               else
+               {
+                   ClearCardList();
+               }
            };
            base.Controls.Add(btnContext);
            tplBorder = new Panel

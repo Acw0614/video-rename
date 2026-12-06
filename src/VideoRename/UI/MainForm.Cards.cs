@@ -271,6 +271,55 @@ namespace VideoRename
             cardsPanel.Controls.Remove(card);
             LayoutCards();
             UpdateRunButton();
+            UpdateContextButton();
+        }
+
+        // 卡片被点击切换选中后回调：维护选中数、刷新底栏上下文按钮文案。
+        internal void ToggleCardSelected(CardControl card, bool selected)
+        {
+            UpdateContextButton();
+        }
+
+        // 拖卡片做合并时取所有选中卡片的路径（无选中返回空列表，由拖放方补当前卡片）。
+        internal List<string> GetSelectedCardPaths()
+        {
+            List<string> paths = new List<string>();
+            foreach (CardControl card in cards)
+            {
+                if (card.Selected)
+                {
+                    paths.Add(card.Item.path);
+                }
+            }
+            return paths;
+        }
+
+        // 底栏上下文按钮：有选中=「移除选中」，无选中=「清空列表」。
+        private void UpdateContextButton()
+        {
+            bool hasSelection = cards.Any((CardControl c) => c.Selected);
+            btnContext.Text = hasSelection ? "移除选中" : "清空";
+            tt.SetToolTip(btnContext, hasSelection ? "移除选中的卡片" : "清空视频列表");
+        }
+
+        private void RemoveSelectedCards()
+        {
+            if (batchRunning)
+            {
+                SetStatus("正在处理，暂时不能移除卡片", Theme.Dim);
+                return;
+            }
+            ProcessTracker.KillAllTracked();
+            foreach (CardControl card in cards.Where((CardControl c) => c.Selected).ToList())
+            {
+                items.Remove(card.Item);
+                cards.Remove(card);
+                cardsPanel.Controls.Remove(card);
+            }
+            LayoutCards();
+            UpdateRunButton();
+            UpdateContextButton();
+            SetStatus("已移除选中的卡片", Theme.Gold);
         }
 
 
@@ -289,6 +338,7 @@ namespace VideoRename
             cardsPanel.ResumeLayout(true);
             LayoutCards();
             UpdateRunButton();
+            UpdateContextButton();
             SetStatus("已清空视频列表", Theme.Gold);
         }
 

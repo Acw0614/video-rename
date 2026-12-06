@@ -463,6 +463,205 @@ namespace VideoRename
         }
 
 
+        // 无损剪辑：多段另存为「原名_trimmed.ext」，书签随内容平移后写到产物旁。
+        public void OpenCut(VideoItem v)
+        {
+            if (Media.FindTool("ffmpeg.exe") == null)
+            {
+                MessageBox.Show("无损剪辑需要 ffmpeg.exe（请放到本程序同目录）", "淮 · Video Rename", MessageBoxButtons.OK, MessageBoxIcon.Asterisk);
+                return;
+            }
+            string ffprobe = Media.FindTool("ffprobe.exe");
+            double totalSeconds = 0.0;
+            if (ffprobe != null)
+            {
+                double? num = Media.ReadDurationSeconds(ffprobe, v.path);
+                if (num.HasValue)
+                {
+                    totalSeconds = num.Value;
+                }
+            }
+            using CutForm cutForm = new CutForm(v.path, totalSeconds);
+            if (cutForm.ShowDialog(this) != DialogResult.OK)
+            {
+                return;
+            }
+            string dir = Path.GetDirectoryName(v.path);
+            if (string.IsNullOrEmpty(dir)) { dir = "."; }
+            string ext = Path.GetExtension(v.path);
+            string outPath = Path.Combine(dir, Path.GetFileNameWithoutExtension(v.path) + "_trimmed" + ext);
+            if (File.Exists(outPath))
+            {
+                SetStatus("剪辑输出已存在，未覆盖：" + Path.GetFileName(outPath), Theme.Err);
+                return;
+            }
+            SetRunButtonState(running: true);
+            SetStatus($"正在剪辑「{v.name}」…", Theme.Text);
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    TrimService.TrimResult r = TrimService.CutAndConcat(v.path, cutForm.Segments, outPath);
+                    if (!r.Success)
+                    {
+                        UiThread.InvokeAsync(this, delegate
+                        {
+                            SetRunButtonState(running: false);
+                            SetStatus("剪辑失败：" + r.Error, Theme.Err);
+                        });
+                        return;
+                    }
+                    SyncTrimBookmarks(v.path, outPath, cutForm.Segments);
+                    UiThread.InvokeAsync(this, delegate
+                    {
+                        SetRunButtonState(running: false);
+                        SetStatus("剪辑完成：" + Path.GetFileName(outPath), Theme.Ok);
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn($"剪辑失败：{ex.Message}");
+                    UiThread.InvokeAsync(this, delegate
+                    {
+                        SetRunButtonState(running: false);
+                        SetStatus("剪辑失败：" + ex.Message, Theme.Err);
+                    });
+                }
+            });
+        }
+
+        // 剪辑后把原视频的 .pbf 书签按段平移，写到剪辑产物旁（原名_trimmed.pbf）。
+        // 被剪掉区域（首段之前/段间隙/末段之后）的书签由 ShiftForTrim 返回 null 自然剔除；
+        // 原视频没有书签则不动。
+        private void SyncTrimBookmarks(string videoPath, string outVideoPath, List<Segment> segments)
+        {
+            try
+            {
+                string pbf = Bookmark.FindForVideo(videoPath);
+                if (pbf == null) { return; }
+                List<Bookmark.Entry> entries = Bookmark.Read(pbf);
+                if (entries == null || entries.Count == 0) { return; }
+                List<Bookmark.Entry> kept = new List<Bookmark.Entry>();
+                foreach (Bookmark.Entry e in entries)
+                {
+                    Bookmark.Entry s = Bookmark.ShiftForTrim(e, segments);
+                    if (s != null) { kept.Add(s); }
+                }
+                if (kept.Count == 0) { return; }
+                string dir = Path.GetDirectoryName(outVideoPath);
+                if (string.IsNullOrEmpty(dir)) { dir = "."; }
+                Bookmark.Write(Path.Combine(dir, Path.GetFileNameWithoutExtension(outVideoPath) + ".pbf"), kept);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"书签平移失败：{ex.Message}");
+            }
+        }
+
+        // 多视频合并：另存为「目标名_merged.ext」，书签按累计时长整体后移。
+        public void OpenMergeCut(List<string> videoPaths, VideoItem target)
+        {
+            if (Media.FindTool("ffmpeg.exe") == null)
+            {
+                MessageBox.Show("视频合并需要 ffmpeg.exe（请放到本程序同目录）", "淮 · Video Rename", MessageBoxButtons.OK, MessageBoxIcon.Asterisk);
+                return;
+            }
+            using CutForm cutForm = new CutForm(videoPaths);
+            if (cutForm.ShowDialog(this) != DialogResult.OK)
+            {
+                return;
+            }
+            List<string> videos = cutForm.Videos;
+            if (videos == null || videos.Count == 0)
+            {
+                SetStatus("没有可合并的视频", Theme.Dim);
+                return;
+            }
+            string dir = Path.GetDirectoryName(target.path);
+            if (string.IsNullOrEmpty(dir)) { dir = "."; }
+            string ext = Path.GetExtension(target.path);
+            string outPath = Path.Combine(dir, Path.GetFileNameWithoutExtension(target.path) + "_merged" + ext);
+            if (File.Exists(outPath))
+            {
+                SetStatus("合并输出已存在，未覆盖：" + Path.GetFileName(outPath), Theme.Err);
+                return;
+            }
+            SetRunButtonState(running: true);
+            SetStatus($"正在合并 {videos.Count} 个视频…", Theme.Text);
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    TrimService.TrimResult r = TrimService.MergeVideos(videos, outPath);
+                    if (!r.Success)
+                    {
+                        UiThread.InvokeAsync(this, delegate
+                        {
+                            SetRunButtonState(running: false);
+                            SetStatus("合并失败：" + r.Error, Theme.Err);
+                        });
+                        return;
+                    }
+                    SyncMergeBookmarks(videos, outPath);
+                    UiThread.InvokeAsync(this, delegate
+                    {
+                        SetRunButtonState(running: false);
+                        SetStatus("合并完成：" + Path.GetFileName(outPath), Theme.Ok);
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn($"合并失败：{ex.Message}");
+                    UiThread.InvokeAsync(this, delegate
+                    {
+                        SetRunButtonState(running: false);
+                        SetStatus("合并失败：" + ex.Message, Theme.Err);
+                    });
+                }
+            });
+        }
+
+        // 合并后把各源视频的书签按累计时长整体平移，写到合并产物旁（原名_merged.pbf）。
+        private void SyncMergeBookmarks(List<string> videos, string outVideoPath)
+        {
+            try
+            {
+                string ffprobe = Media.FindTool("ffprobe.exe");
+                List<Bookmark.Entry> kept = new List<Bookmark.Entry>();
+                double cumulative = 0.0;
+                foreach (string vp in videos)
+                {
+                    string pbf = Bookmark.FindForVideo(vp);
+                    if (pbf != null)
+                    {
+                        List<Bookmark.Entry> entries = Bookmark.Read(pbf);
+                        if (entries != null)
+                        {
+                            foreach (Bookmark.Entry e in entries)
+                            {
+                                Bookmark.Entry s = Bookmark.ShiftForMerge(e, cumulative);
+                                if (s != null) { kept.Add(s); }
+                            }
+                        }
+                    }
+                    if (ffprobe != null)
+                    {
+                        double? d = Media.ReadDurationSeconds(ffprobe, vp);
+                        if (d.HasValue) { cumulative += d.Value; }
+                    }
+                }
+                if (kept.Count == 0) { return; }
+                string dir = Path.GetDirectoryName(outVideoPath);
+                if (string.IsNullOrEmpty(dir)) { dir = "."; }
+                Bookmark.Write(Path.Combine(dir, Path.GetFileNameWithoutExtension(outVideoPath) + ".pbf"), kept);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"合并书签平移失败：{ex.Message}");
+            }
+        }
+
+
         private string ExtractFrame(string video, double sec, out string err)
         {
             err = null;

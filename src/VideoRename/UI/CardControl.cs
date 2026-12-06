@@ -10,16 +10,26 @@ namespace VideoRename
 {
     internal class CardControl : Panel
     {
+        private GhostButton btnFrame;
+        private GhostButton btnTrim;
+        private bool selected;
+        private MainForm owner;
+        private bool dragArmed;
+        private bool dragMoved;
+        private Point dragStartPt;
         private Panel thumb;
         private Label lblName;
         private Label lblMeta;
         private Label lblStatus;
-        private GhostButton btnFrame;
-        private GhostButton btnRemove;
         private bool hover;
         private Image thumbImg;
         public VideoItem Item { get; private set; }
         public bool ThumbStarted { get; set; }
+        public bool Selected
+        {
+            get { return selected; }
+            set { selected = value; Invalidate(); }
+        }
 
         public CardControl(VideoItem item, MainForm owner)
         {
@@ -82,26 +92,96 @@ namespace VideoRename
             {
                 if (!cardControl.Item.isImage) { owner.OpenFramePicker(cardControl.Item); }
             };
-            btnRemove = new GhostButton(true)
+            btnTrim = new GhostButton(true)
             {
-                Text = "移除",
-                ForeColor = Theme.Dim,
+                Text = "剪辑",
+                ForeColor = Theme.Gold,
                 Font = new Font("Microsoft YaHei UI", 9f)
             };
-            btnRemove.Click += delegate { owner.RemoveCard(cardControl); };
-            base.Controls.Add(btnRemove);
+            btnTrim.Click += delegate
+            {
+                if (!cardControl.Item.isImage) { owner.OpenCut(cardControl.Item); }
+            };
+            base.Controls.Add(btnTrim);
             base.Controls.Add(btnFrame);
-            // 图片不能选帧，这个按钮对它是死的，直接不显示
+            // 图片既不能选帧也不能剪辑，两个按钮对它是死的，直接不显示
             btnFrame.Visible = !item.isImage;
+            btnTrim.Visible = !item.isImage;
             AllowDrop = true;
-            DragEnter += (s, e) => { if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy; };
-            DragDrop += (s, e) => { string[] files = (string[])e.Data.GetData(DataFormats.FileDrop); owner.AddFiles(files.ToList()); };
+            DragEnter += (s, e) =>
+            {
+                if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy;
+                else if (e.Data.GetDataPresent(MergeDragFormat)) e.Effect = DragDropEffects.Copy;
+            };
+            DragDrop += (s, e) =>
+            {
+                // 拖卡片进来：把拖动的卡片合成到本卡片（多视频合并）
+                if (e.Data.GetDataPresent(MergeDragFormat))
+                {
+                    e.Effect = DragDropEffects.Copy;
+                    List<string> dragged = e.Data.GetData(MergeDragFormat) as List<string>;
+                    if (dragged != null && dragged.Count > 0)
+                    {
+                        owner.OpenMergeCut(dragged, cardControl.Item);
+                    }
+                    return;
+                }
+                string[] files = (string[])e.Data.GetData(DataFormats.FileDrop);
+                owner.AddFiles(files.ToList());
+            };
+            // 点击卡片=选中/取消；拖动卡片=把选中的卡片合到其他卡片
+            base.MouseDown += (s, e) =>
+            {
+                if (e.Button == MouseButtons.Left)
+                {
+                    dragArmed = true;
+                    dragMoved = false;
+                    dragStartPt = e.Location;
+                }
+            };
+            base.MouseMove += (s, e) =>
+            {
+                if (dragArmed && !dragMoved)
+                {
+                    if (Math.Abs(e.X - dragStartPt.X) + Math.Abs(e.Y - dragStartPt.Y) > 6)
+                    {
+                        dragMoved = true;
+                        StartMergeDrag();
+                    }
+                }
+            };
+            base.MouseUp += (s, e) =>
+            {
+                if (dragArmed)
+                {
+                    dragArmed = false;
+                    if (!dragMoved)
+                    {
+                        // 纯点击：切换选中，交给 MainForm 汇总状态
+                        bool next = !selected;
+                        selected = next;
+                        owner.ToggleCardSelected(this, next);
+                        Invalidate();
+                    }
+                }
+            };
             ToolTip toolTip = new ToolTip();
             toolTip.SetToolTip(thumb, item.isImage ? "封面图片" : "点击播放视频");
             toolTip.SetToolTip(btnFrame, "点击选取视频帧作为封面");
-            toolTip.SetToolTip(btnRemove, "点击移除此项");
+            toolTip.SetToolTip(btnTrim, "点击无损剪辑，另存为新文件");
             base.Resize += delegate { LayoutButtons(); };
             LayoutButtons();
+        }
+
+        private static readonly string MergeDragFormat = "VideoRenameCardMerge";
+
+        private void StartMergeDrag()
+        {
+            List<string> paths = owner.GetSelectedCardPaths();
+            if (paths.Count == 0) { paths.Add(Item.path); }
+            var data = new DataObject();
+            data.SetData(MergeDragFormat, paths);
+            DoDragDrop(data, this, DragDropEffects.Copy, DragDropEffects.None);
         }
 
         private void Play(MainForm owner)
@@ -138,7 +218,7 @@ namespace VideoRename
             lblMeta.ForeColor = Theme.Dim;
             lblStatus.ForeColor = Item.statusColor;
             btnFrame.ForeColor = Theme.Gold;
-            btnRemove.ForeColor = Theme.Dim;
+            btnTrim.ForeColor = Theme.Gold;
             Invalidate();
         }
 
@@ -171,11 +251,11 @@ namespace VideoRename
                 int gap = 6;
                 int buttonWidth = 120;
                 btnFrame.Size = new Size(buttonWidth, btnH);
-                btnRemove.Size = new Size(buttonWidth, btnH);
-                btnFrame.Location = new Point(w - rightMargin - buttonWidth, 16);
-                // 图片卡片只有「移除」，让它顶到缩略图上沿对齐，不留空档
-                int removeTop = Item.isImage ? 16 : btnFrame.Bottom + gap;
-                btnRemove.Location = new Point(w - rightMargin - buttonWidth, removeTop);
+                btnTrim.Size = new Size(buttonWidth, btnH);
+                // 竖排：剪辑在上、选帧封面在下；图片卡片两个按钮都不显示
+                btnTrim.Location = new Point(w - rightMargin - buttonWidth, 16);
+                int frameTop = Item.isImage ? 16 : btnTrim.Bottom + gap;
+                btnFrame.Location = new Point(w - rightMargin - buttonWidth, frameTop);
                 int btnW = buttonWidth;
                 int labelW = Math.Max(80, w - 152 - btnW - 24);
                 if (lblName != null) lblName.Width = labelW;
@@ -225,7 +305,7 @@ namespace VideoRename
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
-            using (Pen pen = new Pen(hover ? Color.FromArgb(255, 201, 168, 118) : Theme.Border, 1.2f))
+            using (Pen pen = new Pen(selected ? Theme.Accent : (hover ? Color.FromArgb(255, 201, 168, 118) : Theme.Border), selected ? 2.6f : 1.2f))
             {
                 Rectangle rect = new Rectangle(1, 1, base.Width - 2, base.Height - 2);
                 e.Graphics.DrawRectangle(pen, rect);
