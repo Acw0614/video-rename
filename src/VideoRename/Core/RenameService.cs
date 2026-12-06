@@ -45,10 +45,14 @@ namespace VideoRename
 
             try
             {
-                if (!FileOperations.ReplaceWithRetry(videoPath, newPath, attempts: 3, delayMs: 200))
+                // 用"不覆盖"的移动：批量改名是多线程并行，"先判断存在 → 再移动"不是原子的，
+                // 两个源文件算出同一个目标名时会双双通过检查、后一个把前一个静默覆盖（丢数据）。
+                // MoveWithoutOverwrite 由操作系统保证不覆盖，撞名时后一个干净地失败。
+                if (!FileOperations.MoveWithoutOverwrite(videoPath, newPath, out string moveErr, attempts: 3, delayMs: 200))
                 {
-                    Logger.Error($"重命名失败：{videoPath} -> {ErrorMessages.Friendly(FileOperations.LastError)}");
-                    return new RenameResult { ok = false, msg = "重命名失败: " + ErrorMessages.Friendly(FileOperations.LastError) };
+                    string friendly = moveErr == "目标文件已存在" ? "目标文件已存在" : "重命名失败: " + ErrorMessages.Friendly(moveErr);
+                    Logger.Error($"重命名失败：{videoPath} -> {friendly}");
+                    return new RenameResult { ok = false, msg = friendly };
                 }
                 Logger.Info($"重命名成功：{videoPath} -> {newPath}");
 
