@@ -60,7 +60,7 @@ namespace VideoRename
         private void BuildSingle()
         {
             Text = "无损剪辑";
-            StartPosition = StartPosition.CenterParent;
+            StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             BackColor = Theme.BG;
             ForeColor = Theme.Text;
@@ -274,7 +274,7 @@ namespace VideoRename
         private void BuildMerge()
         {
             Text = "无损合并";
-            StartPosition = StartPosition.CenterParent;
+            StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             BackColor = Theme.BG;
             ForeColor = Theme.Text;

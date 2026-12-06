@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -33,6 +34,7 @@ namespace VideoRename
 
         public CardControl(VideoItem item, MainForm owner)
         {
+            this.owner = owner;
             CardControl cardControl = this;
             Item = item;
             base.Height = 96;
@@ -181,7 +183,7 @@ namespace VideoRename
             if (paths.Count == 0) { paths.Add(Item.path); }
             var data = new DataObject();
             data.SetData(MergeDragFormat, paths);
-            DoDragDrop(data, this, DragDropEffects.Copy, DragDropEffects.None);
+            DoDragDrop(data, DragDropEffects.Copy);
         }
 
         private void Play(MainForm owner)
