@@ -12,21 +12,6 @@ namespace VideoRename
         // 测试把它设成 1 毫秒，免得为一个"注定失败"（文件被锁）的用例白等十几秒。
         internal static int? RetryDelayMsOverride { get; set; }
 
-        public static bool IsLocked(string path)
-        {
-            try
-            {
-                using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
-                {
-                }
-                return false;
-            }
-            catch
-            {
-                return true;
-            }
-        }
-
         public static bool ReplaceWithRetry(string source, string destination, int attempts = 15, int delayMs = 500)
         {
             int delay = RetryDelayMsOverride ?? delayMs;

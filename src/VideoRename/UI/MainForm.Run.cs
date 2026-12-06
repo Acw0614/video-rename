@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Globalization;
@@ -10,13 +9,38 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-using Microsoft.Win32;
 using VideoRename;
 
 namespace VideoRename
 {
     internal partial class MainForm : Form
     {
+        // 批量并行度上限：SetCover 是整文件拷贝（I/O 为主），并行太多会在机械硬盘上互相拖慢，
+        // 在 SSD 上也受带宽封顶；4 是保守值，够吃满常见家用盘又不至于把磁盘队列打爆。
+        private const int MaxBatchParallelism = 4;
+
+        // 批量并行时多线程共用 movedSidecars：ResolvePath 的读与 AddRange 的写必须互斥，
+        // 否则 List 内部数组会被并发改坏。串行时锁无竞争。锁不改变"累积表在调用线程更新"的约定。
+        private readonly object _movedSidecarsLock = new object();
+
+        /// <summary>
+        /// 并行预检：本批任一视频的附属文件里有没有封面图。
+        /// 有 = 该视频改名会把封面图搬走，后续视频的封面路径依赖改名顺序，只能串行；
+        /// 没有 = 各视频的改名互不影响，可以并行。只读目录做判断，不动任何文件。
+        /// </summary>
+        private static bool AnyCoverIsSidecar(List<VideoItem> videos, List<string> images)
+        {
+            if (images == null || images.Count == 0) return false;
+            var coverSet = new HashSet<string>(images, StringComparer.OrdinalIgnoreCase);
+            foreach (VideoItem v in videos)
+            {
+                foreach (string sidecar in SidecarFiles.Find(v.path))
+                {
+                    if (coverSet.Contains(sidecar)) return true;
+                }
+            }
+            return false;
+        }
 
         private void RunAll()
         {
@@ -49,32 +73,35 @@ namespace VideoRename
                 // 累积"旧路径→新路径"：封面图被当附属文件搬走后，images 里记的还是旧路径，
                 // 每次取封面都要先过这张表，否则第二个视频开始就 SetCover 找不到文件。
                 List<KeyValuePair<string, string>> movedSidecars = new List<KeyValuePair<string, string>>();
-                for (int i = 0; i < videos.Count; i++)
+
+                // 单个视频的全部工作（封面+改名+附属文件同步）：串行与并行共用同一份逻辑，
+                // 计数用 Interlocked、累积表用锁，所以两种模式下都正确。
+                void ProcessOneVideo(int i)
                 {
                     VideoItem v = videos[i];
                     string text = "";
                     if (coverMode)
                     {
                         string text2 = ((images.Count == 1) ? images[0] : ((images.Count == videos.Count) ? images[i] : null));
-                        text2 = SidecarFiles.ResolvePath(movedSidecars, text2);
+                        lock (_movedSidecarsLock) { text2 = SidecarFiles.ResolvePath(movedSidecars, text2); }
                         if (text2 == null)
                         {
                             UpdateStatus(v, "封面：图片数量需为1或等于视频数", Theme.Err);
-                            num2++;
-                            continue;
+                            Interlocked.Increment(ref num2);
+                            return;
                         }
                         if (!Media.SetCover(v.path, text2))
                         {
                             UpdateStatus(v, "封面替换失败，跳过重命名", Theme.Err);
-                            num2++;
-                            continue;
+                            Interlocked.Increment(ref num2);
+                            return;
                         }
                         text = "封面已更新";
                     }
                     RenameResult renameResult = RenameOne(v.path, template);
                     if (renameResult.ok)
                     {
-                        num++;
+                        Interlocked.Increment(ref num);
                         string msg = ((text.Length > 0) ? $"{text} → 已重命名" : "已重命名");
                         if (renameResult.sidecarIssues != null && renameResult.sidecarIssues.Count > 0)
                         {
@@ -111,10 +138,25 @@ namespace VideoRename
                     }
                     else
                     {
-                        num2++;
+                        Interlocked.Increment(ref num2);
                         UpdateStatus(v, string.Format("{0} → {1}", (text.Length > 0) ? (text + "，但") : "", renameResult.msg), Theme.Err);
                     }
                 }
+
+                // 并行预检：只要有任何一张封面图是本批任一视频的附属文件，
+                // 该视频改名就会把封面图搬走，后续视频的封面路径依赖改名顺序——必须串行。
+                // 预检通过时各视频互不依赖，并行跑（SetCover 是整文件拷贝，I/O 为主）。
+                if (!coverMode || !AnyCoverIsSidecar(videos, images))
+                {
+                    Parallel.ForEach(Enumerable.Range(0, videos.Count),
+                        new ParallelOptions { MaxDegreeOfParallelism = MaxBatchParallelism },
+                        ProcessOneVideo);
+                }
+                else
+                {
+                    for (int i = 0; i < videos.Count; i++) ProcessOneVideo(i);
+                }
+
                 SetRunButtonState(running: false);
                 SetStatus($"完成：成功 {num}，失败 {num2}", (num2 == 0) ? Theme.Ok : Theme.Err);
             });
@@ -135,7 +177,8 @@ namespace VideoRename
             if (moved == null || moved.Count == 0) return;
             // accumulated 累积表只有批量后台线程读写，必须在调用线程同步更新：
             // 下一轮视频取封面路径要靠它解析，推迟到 UI 线程就会落后于循环。
-            accumulated?.AddRange(moved);
+            // 并行批量时多线程同时 AddRange/ResolvePath，用同一把锁互斥（仍在调用线程执行，不改约定）。
+            lock (_movedSidecarsLock) { accumulated?.AddRange(moved); }
 
             // 其余状态（items / cards / config）的读写方都在 UI 线程（AddFiles、RemoveCard、
             // ConfigForm），而本方法通常从后台线程调来 —— List 不是线程安全的，
@@ -198,7 +241,9 @@ namespace VideoRename
             _ = Task.Run(() =>
             {
                 int ok = 0, fail = 0;
-                for (int i = 0; i < videos.Count; i++)
+
+                // 单个视频的重置封面：各视频互不依赖（临时帧名已用 Guid，不会撞），可以并行。
+                void RestoreOneVideo(int i)
                 {
                     VideoItem v = videos[i];
                     try
@@ -208,9 +253,9 @@ namespace VideoRename
 
                         if (tmpFrame == null)
                         {
-                            fail++;
+                            Interlocked.Increment(ref fail);
                             UpdateStatus(v, "提取画面失败: " + frameErr, Theme.Err);
-                            continue;
+                            return;
                         }
 
                     bool success = Media.SetCover(v.path, tmpFrame);
@@ -219,7 +264,7 @@ namespace VideoRename
 
                         if (success)
                         {
-                            ok++;
+                            Interlocked.Increment(ref ok);
                             UpdateStatus(v, "封面已重置", Theme.Ok);
                             UiThread.InvokeAsync(this, delegate
                             {
@@ -234,16 +279,21 @@ namespace VideoRename
                         }
                         else
                         {
-                            fail++;
+                            Interlocked.Increment(ref fail);
                             UpdateStatus(v, "封面写入失败", Theme.Err);
                         }
                     }
                     catch (Exception ex)
                     {
-                        fail++;
+                        Interlocked.Increment(ref fail);
                         UpdateStatus(v, "失败: " + ex.Message, Theme.Err);
                     }
                 }
+
+                Parallel.ForEach(Enumerable.Range(0, videos.Count),
+                    new ParallelOptions { MaxDegreeOfParallelism = MaxBatchParallelism },
+                    RestoreOneVideo);
+
                 SetRunButtonState(running: false);
                 SetStatus($"完成：成功 {ok}，失败 {fail}", (fail == 0) ? Theme.Ok : Theme.Err);
             });
@@ -422,7 +472,9 @@ namespace VideoRename
                 err = "未找到 ffmpeg.exe";
                 return null;
             }
-            string text2 = Path.Combine(Path.GetTempPath(), $"vframe_{Process.GetCurrentProcess().Id}_{Environment.TickCount}.jpg");
+            // 临时帧名用 Guid：并行批量时多线程同时抽帧，TickCount 只有约 15ms 粒度，两个线程
+            // 很容易撞上同一个名字互相覆盖；Guid 不会撞（SaveTempJpeg 同款做法）。
+            string text2 = Path.Combine(Path.GetTempPath(), $"vframe_{Guid.NewGuid():N}.jpg");
             string arg = sec.ToString("0.###", CultureInfo.InvariantCulture);
             string arguments = $"-y -ss {arg} -i \"{video}\" -frames:v 1 -q:v 2 \"{text2}\"";
             try

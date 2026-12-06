@@ -18,13 +18,7 @@ namespace VideoRename
         private GhostButton btnRemove;
         private bool hover;
         private Image thumbImg;
-        private Timer animTimer;
-        private int animStartY;
-        private int animTargetY;
-        private int animDelay;
-        private int animFrames;
         public VideoItem Item { get; private set; }
-        public bool AnimPlayed { get; private set; }
         public bool ThumbStarted { get; set; }
 
         public CardControl(VideoItem item, MainForm owner)
@@ -34,31 +28,9 @@ namespace VideoRename
             base.Height = 96;
             BackColor = Theme.BG;
             Cursor = Cursors.Hand;
-            animStartY = base.Location.Y;
-            animTargetY = base.Location.Y;
             EventHandler value = delegate { hover = true; Invalidate(); };
             base.MouseEnter += value;
             base.MouseLeave += delegate { hover = false; Invalidate(); };
-            animTimer = new Timer();
-            animTimer.Interval = 16;
-            animTimer.Tick += delegate
-            {
-                if (animDelay > 0) { animDelay--; }
-                else
-                {
-                    animFrames--;
-                    float num = 1f - (float)animFrames / 10f;
-                    if (num >= 1f)
-                    {
-                        num = 1f;
-                        animTimer.Enabled = false;
-                        AnimPlayed = true;
-                    }
-                    float num2 = 1f - (1f - num) * (1f - num);
-                    base.Location = new Point(base.Location.X, animStartY + (int)((float)(animTargetY - animStartY) * num2));
-                    Invalidate();
-                }
-            };
             thumb = new Panel
             {
                 Location = new Point(16, 16),
@@ -142,44 +114,6 @@ namespace VideoRename
                 Process.Start(psi);
             }
             catch { }
-        }
-
-        public void PlayEntrance(int startY, int targetY, int delayMs)
-        {
-            animStartY = startY;
-            animTargetY = targetY;
-            animDelay = delayMs / 16;
-            animFrames = 10;
-            base.Location = new Point(base.Location.X, startY);
-            animTimer.Enabled = true;
-        }
-
-        public void StopEntranceAnimation()
-        {
-            if (animTimer != null && animTimer.Enabled)
-            {
-                animTimer.Enabled = false;
-                AnimPlayed = true;
-                base.Location = new Point(base.Location.X, animTargetY);
-                animStartY = animTargetY;
-            }
-        }
-
-        public void UpdateAnimTargetY()
-        {
-            animTargetY = base.Location.Y;
-            animStartY = animTargetY;
-        }
-
-        public void ResetAnimationState()
-        {
-            AnimPlayed = false;
-        }
-
-        public void SkipAnimation()
-        {
-            if (animTimer != null) animTimer.Enabled = false;
-            AnimPlayed = true;
         }
 
         public void SetThumb(Image img)

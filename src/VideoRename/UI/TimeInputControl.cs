@@ -83,11 +83,6 @@ namespace VideoRename
             Text = $"{hours:D2}:{minutes:D2}:{seconds:D2}.{milliseconds:D3}";
         }
 
-        public void Reset()
-        {
-            SetValue(0);
-        }
-
         internal static int MillisecondsFromSeconds(double sec)
         {
             if (sec < 0) sec = 0;

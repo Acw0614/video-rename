@@ -20,29 +20,17 @@ namespace VideoRename
             string ffprobe = ffprobeOverride ?? Media.FindTool("ffprobe.exe");
             bool useFfprobe = ffprobe != null && File.Exists(ffprobe);
 
+            // 改名元数据一次取全：分辨率/时长/帧数/帧率共用一次 ffprobe（见 ReadNameMetadata），
+            // 之前是时长、分辨率、帧信息各发一次子进程
+            (int Width, int Height, double? Duration, long? Frames, double? Fps, bool MetaOk) meta =
+                (0, 0, null, null, null, false);
             if (useFfprobe)
             {
-                double? dur = MediaMetadata.ReadDurationSeconds(ffprobe, file);
-                if (dur.HasValue)
-                {
-                    durSec = dur.Value;
-                    metaOk = true;
-                }
-
-                string resStr = MediaMetadata.ReadResFfprobe(ffprobe, file);
-                if (!string.IsNullOrEmpty(resStr))
-                {
-                    var parts = resStr.Split('x');
-                    if (parts.Length == 2 && int.TryParse(parts[0], out w) && int.TryParse(parts[1], out h))
-                    {
-                        metaOk = true;
-                    }
-                    else
-                    {
-                        w = 0;
-                        h = 0;
-                    }
-                }
+                meta = MediaMetadata.ReadNameMetadata(ffprobe, file);
+                w = meta.Width;
+                h = meta.Height;
+                if (meta.Duration.HasValue) durSec = meta.Duration.Value;
+                metaOk = meta.MetaOk;
             }
 
             if (!metaOk)
@@ -58,18 +46,17 @@ namespace VideoRename
             bool hasFrames = template.Contains("{frames}");
             bool hasFps = template.Contains("{fps}");
 
-            // 帧信息：模板用到 {frames}/{fps} 时才跑 ffprobe——都不用的改名不付出这个代价
+            // 帧信息来自上面那一次探测（不再单独发 ffprobe）；模板不用 {frames}/{fps} 时值留空
             string framesStr = "";
             string fpsStr = "";
-            if ((hasFrames || hasFps) && useFfprobe)
+            if (hasFrames || hasFps)
             {
-                var info = MediaMetadata.ReadFrameInfo(ffprobe, file);
                 // 带单位让文件名自解释：帧数 2340帧、帧率 30fps（值拿不到就整体留空，不出孤零零的单位）
-                if (info.Frames.HasValue)
-                    framesStr = info.Frames.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) + "帧";
+                if (meta.Frames.HasValue)
+                    framesStr = meta.Frames.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) + "帧";
                 // 帧率显示取整：30000/1001≈29.97 → 30（口径是「30帧、60帧」这类整数）
-                if (info.Fps.HasValue)
-                    fpsStr = ((long)Math.Round(info.Fps.Value)).ToString(System.Globalization.CultureInfo.InvariantCulture) + "fps";
+                if (meta.Fps.HasValue)
+                    fpsStr = ((long)Math.Round(meta.Fps.Value)).ToString(System.Globalization.CultureInfo.InvariantCulture) + "fps";
             }
 
             string date = DateTime.Now.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture);

@@ -11,24 +11,6 @@ namespace VideoRename
 {
     public static class MediaMetadata
     {
-        public static string ReadResFfprobe(string ffprobe, string file)
-        {
-            try
-            {
-                string args = string.Format("-v quiet -show_streams -select_streams v:0 -show_entries stream=width,height \"{0}\"", file);
-                var result = MediaProcessRunner.Run(ffprobe, args, TimeSpan.FromSeconds(5));
-                if (result.TimedOut || result.Canceled) return null;
-                var m = Regex.Match(result.StandardOutput, @"width=(\d+).*?height=(\d+)", RegexOptions.Singleline);
-                if (m.Success) return string.Format("{0}x{1}", m.Groups[1].Value, m.Groups[2].Value);
-            }
-            catch
-            {
-                Logger.Warn($"ffprobe分辨率读取失败：{Path.GetFileName(file)}");
-            }
-
-            return null;
-        }
-
         public static int FindCoverStreamIndex(string ffprobe, string file)
         {
             try
@@ -190,36 +172,66 @@ namespace VideoRename
         }
 
         /// <summary>
-        /// 读取视频帧信息（{frames} 总帧数与 {fps} 帧率共用这一次 ffprobe）：
-        /// 总帧数优先 nb_frames（MP4 常有；MKV/Matroska 常报 N/A），缺失时用 duration × avg_frame_rate 估算；
-        /// 帧率取 avg_frame_rate（r_frame_rate 兜底）。两项都可能为 null = 无法解析。
+        /// 改名用的元数据一次取全（{resolutionP}/{duration}/{frames}/{fps} 共用这一次 ffprobe）：
+        /// 之前 BuildNewName 要发 3 次 ffprobe（时长、分辨率、帧信息各一次），每次都是一次子进程启动；
+        /// 现在一次 JSON 探测取回全部字段。语义与旧的三次调用一致：
+        /// 分辨率取第一条视频流（旧 -select_streams v:0），帧信息取第一条非附件视频流（旧 -select_streams V），
+        /// 时长取 format.duration。MetaOk 表示「时长或分辨率至少读到一项」（旧 BuildNewName 的 metaOk 口径）。
+        /// 任一字段读不到时对应项为 0/null，调用方按旧逻辑回退到 Shell 元数据。
         /// </summary>
-        public static (long? Frames, double? Fps) ReadFrameInfo(string ffprobe, string file)
+        public static (int Width, int Height, double? Duration, long? Frames, double? Fps, bool MetaOk) ReadNameMetadata(string ffprobe, string file)
         {
+            int width = 0, height = 0;
+            double? duration = null;
             long? nbFrames = null;
             double fps = 0;
+            bool hasRes = false;
+            double durSec = 0;
 
             try
             {
-                string args = string.Format("-v quiet -select_streams V -show_entries stream=nb_frames,avg_frame_rate,r_frame_rate:format=duration -of json \"{0}\"", file);
+                string args = string.Format("-v quiet -show_entries stream=index,codec_type,width,height,nb_frames,avg_frame_rate,r_frame_rate,disposition.attached_pic:format=duration -of json \"{0}\"", file);
                 var result = MediaProcessRunner.Run(ffprobe, args, TimeSpan.FromSeconds(5));
-                if (result.TimedOut || result.Canceled) return (null, null);
+                if (result.TimedOut || result.Canceled) return (0, 0, null, null, null, false);
 
                 using (JsonDocument doc = JsonDocument.Parse(result.StandardOutput))
                 {
                     JsonElement root = doc.RootElement;
 
-                    double duration = 0;
                     if (root.TryGetProperty("format", out var fmt) &&
                         fmt.TryGetProperty("duration", out var durEl) &&
-                        double.TryParse(durEl.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double d) && d > 0)
+                        double.TryParse(durEl.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double d) && d >= 0)
+                    {
+                        durSec = d;
                         duration = d;
+                    }
 
-                    // -select_streams V 只选非附件的视频流（封面附件不算），取第一个即可
                     if (root.TryGetProperty("streams", out var streams))
                     {
+                        bool seenFirstVideo = false;
                         foreach (var el in streams.EnumerateArray())
                         {
+                            string codecType = el.TryGetProperty("codec_type", out var ct) ? ct.GetString() : null;
+                            if (codecType != "video") continue;
+
+                            // 分辨率只看第一条视频流（旧 -select_streams v:0）；它没有宽高就是没有，不看后面的流
+                            if (!seenFirstVideo)
+                            {
+                                seenFirstVideo = true;
+                                if (el.TryGetProperty("width", out var wEl) && el.TryGetProperty("height", out var hEl))
+                                {
+                                    width = wEl.GetInt32();
+                                    height = hEl.GetInt32();
+                                    hasRes = true;
+                                }
+                            }
+
+                            int attachedPic = 0;
+                            if (el.TryGetProperty("disposition", out var disp) && disp.TryGetProperty("attached_pic", out var ap))
+                                attachedPic = ap.GetInt32();
+                            if (attachedPic == 1) continue;
+
+                            // 帧信息：第一条非附件视频流（旧 -select_streams V）；帧数与帧率可来自不同流，齐了才停
                             if (nbFrames == null &&
                                 el.TryGetProperty("nb_frames", out var nbEl) &&
                                 long.TryParse(nbEl.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long n) && n > 0)
@@ -237,16 +249,18 @@ namespace VideoRename
                         }
                     }
 
-                    if (nbFrames == null && fps > 0 && duration > 0)
-                        nbFrames = (long)Math.Round(duration * fps);
+                    // 总帧数缺失时用 duration × avg_frame_rate 估算（MKV 常缺 nb_frames）
+                    if (nbFrames == null && fps > 0 && durSec > 0)
+                        nbFrames = (long)Math.Round(durSec * fps);
                 }
             }
             catch (Exception ex)
             {
-                Logger.Warn($"ffprobe帧信息读取失败：{Path.GetFileName(file)}: {ex.Message}");
+                Logger.Warn($"ffprobe改名元数据读取失败：{Path.GetFileName(file)}: {ex.Message}");
+                return (0, 0, null, null, null, false);
             }
 
-            return (nbFrames, fps > 0 ? fps : (double?)null);
+            return (width, height, duration, nbFrames, fps > 0 ? fps : (double?)null, duration.HasValue || hasRes);
         }
 
         private static double ParseRational(string s)

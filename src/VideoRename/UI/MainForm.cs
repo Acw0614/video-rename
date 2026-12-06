@@ -12,7 +12,6 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-using Microsoft.Win32;
 using VideoRename;
 
 namespace VideoRename
@@ -208,19 +207,6 @@ namespace VideoRename
             // 主页命名栏只存 ListTemplate；设置页的 NameTemplate（右键/拖图标批量用）不被这里牵动
             config.ListTemplate = tplBox.Template;
             config.Save();
-        }
-
-
-        private bool ContextMenuInstalled()
-        {
-            try
-            {
-                return Registry.CurrentUser.OpenSubKey("Software\\Classes\\Directory\\shell\\VideoRename") != null;
-            }
-            catch
-            {
-                return false;
-            }
         }
 
 
