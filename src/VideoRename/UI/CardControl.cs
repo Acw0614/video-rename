@@ -24,12 +24,14 @@ namespace VideoRename
         private Label lblStatus;
         private bool hover;
         private Image thumbImg;
+        private ContextMenuStrip mergeMenu;
+        private ToolTip mergeTip;
         public VideoItem Item { get; private set; }
         public bool ThumbStarted { get; set; }
         public bool Selected
         {
             get { return selected; }
-            set { selected = value; Invalidate(); }
+            set { selected = value; Invalidate(); UpdateMergeTip(); }
         }
 
         public CardControl(VideoItem item, MainForm owner)
@@ -113,25 +115,14 @@ namespace VideoRename
             DragEnter += (s, e) =>
             {
                 if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy;
-                else if (e.Data.GetDataPresent(MergeDragFormat)) e.Effect = DragDropEffects.Copy;
             };
             DragDrop += (s, e) =>
             {
-                // 拖卡片进来：把拖动的卡片合成到本卡片（多视频合并）
-                if (e.Data.GetDataPresent(MergeDragFormat))
-                {
-                    e.Effect = DragDropEffects.Copy;
-                    List<string> dragged = e.Data.GetData(MergeDragFormat) as List<string>;
-                    if (dragged != null && dragged.Count > 0)
-                    {
-                        owner.OpenMergeCut(dragged, cardControl.Item);
-                    }
-                    return;
-                }
+                // 从资源管理器拖文件进来：添加到列表（卡片间的合并拖拽已改成右击菜单，不再走这里）。
                 string[] files = (string[])e.Data.GetData(DataFormats.FileDrop);
                 owner.AddFiles(files.ToList());
             };
-            // 点击卡片=选中/取消；拖动卡片=把选中的卡片合到其他卡片。
+            // 点击卡片=选中/取消；右击已选中的视频卡片=弹出无损合并菜单。
             // 子控件（文字标签、缩略图）会吃掉鼠标事件，不挂到它们身上，
             // 点名字/点缩略图就选不中卡片，高亮出不来——这就是之前高亮时灵时不灵的原因。
             base.MouseDown += Card_MouseDown;
@@ -146,7 +137,7 @@ namespace VideoRename
             lblStatus.MouseDown += Card_MouseDown;
             lblStatus.MouseMove += Card_MouseMove;
             lblStatus.MouseUp += Card_MouseUp;
-            // 缩略图：点 = 播放（不切换选中），拖 = 合并拖拽；MouseUp 只复位。
+            // 缩略图：点 = 播放（不切换选中）；MouseUp 只复位。
             thumb.MouseDown += Card_MouseDown;
             thumb.MouseMove += Card_MouseMove;
             thumb.MouseUp += (s, e) => { dragArmed = false; };
@@ -154,11 +145,16 @@ namespace VideoRename
             toolTip.SetToolTip(thumb, item.isImage ? "封面图片" : "点击播放视频");
             toolTip.SetToolTip(btnFrame, "点击选取视频帧作为封面");
             toolTip.SetToolTip(btnTrim, "点击无损剪辑，另存为新文件");
+            // 高亮的视频卡片上悬浮：提示右击合并；右击菜单里只有"无损合并"一项。
+            mergeTip = new ToolTip();
+            mergeMenu = new ContextMenuStrip();
+            var miMerge = new ToolStripMenuItem("无损合并");
+            miMerge.Click += delegate { DoMerge(); };
+            mergeMenu.Items.Add(miMerge);
+            UpdateMergeTip();
             base.Resize += delegate { LayoutButtons(); };
             LayoutButtons();
         }
-
-        private static readonly string MergeDragFormat = "VideoRenameCardMerge";
 
         private void Card_MouseDown(object sender, MouseEventArgs e)
         {
@@ -168,17 +164,23 @@ namespace VideoRename
                 dragMoved = false;
                 dragStartPt = e.Location;
             }
+            else if (e.Button == MouseButtons.Right && selected && !Item.isImage)
+            {
+                // 高亮的视频卡片上右击：弹出无损合并菜单。
+                // 用屏幕坐标，避免发送方是子控件（标签/缩略图）时位置错位。
+                mergeMenu?.Show(Cursor.Position);
+            }
         }
 
         private void Card_MouseMove(object sender, MouseEventArgs e)
         {
-            // 只有按住左键才算拖拽；否则一次缩略图点击后残留的 dragArmed 会在悬停移动时误触发拖拽。
+            // 只有按住左键才算拖拽；否则一次缩略图点击后残留的 dragArmed 会在悬停移动时误判。
+            // 移动超过 6px 就算拖动，松开时不切换选中（合并已改成右击菜单，不再从拖动触发）。
             if (dragArmed && !dragMoved && e.Button == MouseButtons.Left)
             {
                 if (Math.Abs(e.X - dragStartPt.X) + Math.Abs(e.Y - dragStartPt.Y) > 6)
                 {
                     dragMoved = true;
-                    StartMergeDrag();
                 }
             }
         }
@@ -192,20 +194,36 @@ namespace VideoRename
                 {
                     // 纯点击：切换选中，交给 MainForm 汇总状态
                     bool next = !selected;
-                    selected = next;
+                    Selected = next;
                     owner.ToggleCardSelected(this, next);
-                    Invalidate();
                 }
             }
         }
 
-        private void StartMergeDrag()
+        // 右击菜单：无损合并。只认视频卡片，至少两个才开合并窗——
+        // 这就是之前"只选中一个卡片也弹出无损合并"的 bug 根源：拖拽合并把
+        // 选中列表直接传给合并窗，1 个也照开；而且拖放目标根本没进合并列表。
+        private void DoMerge()
         {
             List<string> paths = owner.GetSelectedCardPaths();
-            if (paths.Count == 0) { paths.Add(Item.path); }
-            var data = new DataObject();
-            data.SetData(MergeDragFormat, paths);
-            DoDragDrop(data, DragDropEffects.Copy);
+            if (paths.Count < 2)
+            {
+                owner.SetStatus("请先选中至少两个视频再合并", Theme.Err);
+                return;
+            }
+            owner.OpenMergeCut(paths, Item);
+        }
+
+        // 高亮的视频卡片上悬浮提示右击合并；没选中或是图片卡片时不提示
+        // （图片不能合并，右击也不会弹菜单）。
+        private void UpdateMergeTip()
+        {
+            if (mergeTip == null) return;
+            string tip = (selected && !Item.isImage) ? "右击进行无损合并" : string.Empty;
+            mergeTip.SetToolTip(this, tip);
+            if (lblName != null) mergeTip.SetToolTip(lblName, tip);
+            if (lblMeta != null) mergeTip.SetToolTip(lblMeta, tip);
+            if (lblStatus != null) mergeTip.SetToolTip(lblStatus, tip);
         }
 
         private void Play(MainForm owner)

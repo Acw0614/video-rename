@@ -280,13 +280,13 @@ namespace VideoRename
             UpdateContextButton();
         }
 
-        // 拖卡片做合并时取所有选中卡片的路径（无选中返回空列表，由拖放方补当前卡片）。
+        // 右击合并时取所有选中卡片的视频路径（图片不能参与合并；无选中返回空列表）。
         internal List<string> GetSelectedCardPaths()
         {
             List<string> paths = new List<string>();
             foreach (CardControl card in cards)
             {
-                if (card.Selected)
+                if (card.Selected && !card.Item.isImage)
                 {
                     paths.Add(card.Item.path);
                 }

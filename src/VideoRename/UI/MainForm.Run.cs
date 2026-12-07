@@ -567,15 +567,23 @@ namespace VideoRename
                 MessageBox.Show("视频合并需要 ffmpeg.exe（请放到本程序同目录）", "淮 · Video Rename", MessageBoxButtons.OK, MessageBoxIcon.Asterisk);
                 return;
             }
-            using CutForm cutForm = new CutForm(videoPaths);
+            // 合并至少要两个不同的视频：去重后不足两个直接提示，不开合并窗。
+            // （之前拖拽合并 1 个也照开，就是这个缺口。）
+            List<string> unique = videoPaths.Distinct().ToList();
+            if (unique.Count < 2)
+            {
+                SetStatus("请先选中至少两个视频再合并", Theme.Err);
+                return;
+            }
+            using CutForm cutForm = new CutForm(unique);
             if (cutForm.ShowDialog(this) != DialogResult.OK)
             {
                 return;
             }
             List<string> videos = cutForm.Videos;
-            if (videos == null || videos.Count == 0)
+            if (videos == null || videos.Count < 2)
             {
-                SetStatus("没有可合并的视频", Theme.Dim);
+                SetStatus("合并至少需要两个视频", Theme.Err);
                 return;
             }
             string dir = Path.GetDirectoryName(target.path);
