@@ -343,11 +343,36 @@ namespace VideoRename
                 lblInfo.ForeColor = Theme.Err;
                 return;
             }
+            // 新段如果和已有的段真正重叠，直接拒绝——之前是悄悄合并成一段，
+            // 列表里还是一段，看着就像"第二段覆盖了第一段"。
+            for (int i = 0; i < segments.Count; i++)
+            {
+                Segment g = segments[i];
+                if (s < g.End && e > g.Start)
+                {
+                    lblInfo.Text = "这段与已添加的第 " + CircledNumber(i + 1) + " 段重叠，请调整起点/终点";
+                    lblInfo.ForeColor = Theme.Err;
+                    return;
+                }
+            }
             segments.Add(new Segment(s, e));
             segments = TrimService.NormalizeSegments(segments);
             RefreshSegments();
             lblInfo.Text = "共 " + segments.Count + " 段，合计 " + FormatTime(segments.Sum(x => x.Duration));
             lblInfo.ForeColor = Theme.Dim;
+            // 加完一段，滑尺自动移到这段之后（起点=刚加的段的终点），下一段接着往后加——
+            // 不然滑尺还停在原地，第二段一加就和第一段重叠。
+            // 刚加的段已经到视频末尾了，就回到全片范围，方便再挑前面的段。
+            if (e >= totalSeconds)
+            {
+                rangeTrack.StartValue = 0;
+                rangeTrack.EndValue = (int)Math.Round(totalSeconds * 1000.0);
+            }
+            else
+            {
+                rangeTrack.EndValue = (int)Math.Round(totalSeconds * 1000.0);
+                rangeTrack.StartValue = (int)Math.Round(e * 1000.0);
+            }
         }
 
         private void RemoveSelectedSegment()
@@ -371,7 +396,7 @@ namespace VideoRename
             for (int i = 0; i < segments.Count; i++)
             {
                 Segment g = segments[i];
-                segList.Items.Add((i + 1) + ". " + FormatTime(g.Start) + " → " + FormatTime(g.End) + "（" + g.Duration.ToString("0.###", CultureInfo.InvariantCulture) + "s）");
+                segList.Items.Add(CircledNumber(i + 1) + " " + FormatTime(g.Start) + " → " + FormatTime(g.End) + "（" + g.Duration.ToString("0.###", CultureInfo.InvariantCulture) + "s）");
             }
         }
 
@@ -817,6 +842,16 @@ namespace VideoRename
             TimeSpan t = TimeSpan.FromSeconds(sec);
             return string.Format(CultureInfo.InvariantCulture, "{0:D2}:{1:D2}:{2:D2}.{3:D3}",
                 (int)t.TotalHours, t.Minutes, t.Seconds, t.Milliseconds);
+        }
+
+        /// <summary>序号转带圈数字：1→① … 20→⑳；超过 20 用 "(21)" 兜底。</summary>
+        private static string CircledNumber(int n)
+        {
+            if (n >= 1 && n <= 20)
+            {
+                return ((char)('\u2460' + n - 1)).ToString();
+            }
+            return "(" + n + ")";
         }
     }
 }

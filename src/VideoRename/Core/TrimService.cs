@@ -138,9 +138,11 @@ namespace VideoRename
             var result = new List<Segment>();
             foreach (Segment seg in sorted)
             {
-                if (result.Count > 0 && seg.Start <= result[result.Count - 1].End)
+                if (result.Count > 0 && seg.Start < result[result.Count - 1].End)
                 {
-                    // 重叠/相接：合并，终点取两者最大
+                    // 真正重叠才合并（起点 < 上一段终点），终点取两者最大。
+                    // 首尾相接（起点 == 上一段终点）不合并——不然列表里两段变一段，
+                    // 看着就像后加的段覆盖了前一段。
                     Segment last = result[result.Count - 1];
                     if (seg.End > last.End) last.End = seg.End;
                 }
