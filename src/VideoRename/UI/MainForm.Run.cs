@@ -482,6 +482,8 @@ namespace VideoRename
                     totalSeconds = num.Value;
                 }
             }
+            // 诊断用：总时长标签曾被裁成裸「总时长」，先确认传进去的 totalSeconds 到底是多少。
+            Logger.Info($"剪辑打开：{Path.GetFileName(v.path)} 总时长={totalSeconds:F3}s ffprobe={(ffprobe == null ? "未找到" : "已找到")}");
             using CutForm cutForm = new CutForm(v.path, totalSeconds, ffmpeg);
             if (cutForm.ShowDialog(this) != DialogResult.OK)
             {

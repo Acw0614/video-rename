@@ -106,6 +106,10 @@ namespace VideoRename
                 ColumnCount = 1,
                 Padding = new Padding(20)
             };
+            // 必须显式给唯一的列 Percent 100：不写的话列宽走默认（内容自适应），
+            // 表格实际宽度可能小于 640，时间行第 4 列（Percent）会被挤窄，
+            // 总时长标签放不下就被静默裁成只剩「总时长」。
+            table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             table.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));   // 0 标题
             table.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));   // 1 双游标滑尺
             table.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));   // 2 起止输入
@@ -432,6 +436,8 @@ namespace VideoRename
                 ColumnCount = 1,
                 Padding = new Padding(20)
             };
+            // 和 BuildSingle 一样：唯一的列必须显式 Percent 100，不然列宽走默认自适应。
+            table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             table.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
             table.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             table.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
