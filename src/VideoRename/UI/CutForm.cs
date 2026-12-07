@@ -203,7 +203,7 @@ namespace VideoRename
             // AutoSize：标签宽度跟着文字走，配第 4 列的 AutoSize，文字再长也不会被裁。
             Label lblTotal = new Label
             {
-                Text = totalSeconds > 0 ? "总时长 " + FormatTime(totalSeconds) : "总时长 未知",
+                Text = totalSeconds > 0 ? "总时长 " + FormatTimeShort(totalSeconds) : "总时长 未知",
                 AutoSize = true,
                 Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Bottom,
                 TextAlign = ContentAlignment.MiddleLeft,
@@ -866,6 +866,14 @@ namespace VideoRename
             TimeSpan t = TimeSpan.FromSeconds(sec);
             return string.Format(CultureInfo.InvariantCulture, "{0:D2}:{1:D2}:{2:D2}.{3:D3}",
                 (int)t.TotalHours, t.Minutes, t.Seconds, t.Milliseconds);
+        }
+
+        // 总时长只显示到秒（不要毫秒）：省 4 个字符，放得下，不会被裁。
+        private static string FormatTimeShort(double sec)
+        {
+            TimeSpan t = TimeSpan.FromSeconds(sec);
+            return string.Format(CultureInfo.InvariantCulture, "{0:D2}:{1:D2}:{2:D2}",
+                (int)t.TotalHours, t.Minutes, t.Seconds);
         }
 
         /// <summary>序号转带圈数字：1→① … 20→⑳；超过 20 用 "(21)" 兜底。</summary>
