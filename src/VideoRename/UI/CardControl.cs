@@ -194,15 +194,13 @@ namespace VideoRename
             }
         }
 
-        // 右击直接合并。只认视频卡片，至少两个才开合并窗——
-        // 这就是之前"只选中一个卡片也弹出无损合并"的 bug 根源：拖拽合并把
-        // 选中列表直接传给合并窗，1 个也照开；而且拖放目标根本没进合并列表。
+        // 右击直接合并。只认视频卡片；不足两个时右击什么都不发生
+        // （不弹菜单、不开合并窗、也不提示——选中 1 个时就该是这样）。
         private void DoMerge()
         {
             List<string> paths = owner.GetSelectedCardPaths();
             if (paths.Count < 2)
             {
-                owner.SetStatus("请先选中至少两个视频再合并", Theme.Err);
                 return;
             }
             owner.OpenMergeCut(paths, Item);
