@@ -29,7 +29,6 @@ namespace VideoRename
         private Label lblCursor;
         private Label lblInfo;
         private Button btnOk;
-        private Button btnCancel;
         private bool syncing;
         private bool dragging;
         private List<Segment> segments = new List<Segment>();
@@ -59,7 +58,9 @@ namespace VideoRename
 
         private void BuildSingle()
         {
-            Text = "无损剪辑";
+            string fileName = Path.GetFileName(videoPath);
+            if (string.IsNullOrEmpty(fileName)) { fileName = videoPath; }
+            Text = "无损剪辑 - " + fileName;
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             BackColor = Theme.BG;
@@ -85,7 +86,7 @@ namespace VideoRename
 
             lblTitle = new Label
             {
-                Text = "无损剪辑：" + Path.GetFileName(videoPath),
+                Text = "无损剪辑：" + fileName,
                 ForeColor = Theme.Title,
                 Font = new Font("Microsoft YaHei UI", 12f, FontStyle.Bold),
                 Dock = DockStyle.Fill,
@@ -117,9 +118,9 @@ namespace VideoRename
                 Dock = DockStyle.Fill,
                 ColumnCount = 5
             };
-            timeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 40));
+            timeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 56));
             timeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 170));
-            timeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 40));
+            timeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 56));
             timeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 170));
             timeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             Label lblStart = new Label
@@ -151,7 +152,13 @@ namespace VideoRename
                 ColumnCount = 2
             };
             segArea.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            segArea.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 140));
+            segArea.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
+            // 右侧按钮列必须显式定行高：不给定行样式时 TableLayoutPanel 自动分行，
+            // 4 个按钮会被挤到奇怪的位置（有的被裁、有的掉到列表下方）。
+            segArea.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+            segArea.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+            segArea.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+            segArea.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
             segList = new ListBox
             {
                 Dock = DockStyle.Fill,
@@ -311,6 +318,7 @@ namespace VideoRename
             };
             listArea.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             listArea.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110));
+            listArea.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
             mergeList = new ListBox
             {
                 Dock = DockStyle.Fill,
@@ -382,7 +390,10 @@ namespace VideoRename
                 BackColor = Theme.Panel,
                 ForeColor = fg,
                 Font = new Font("Microsoft YaHei UI", 9f),
-                Cursor = Cursors.Hand
+                Cursor = Cursors.Hand,
+                // 填满所在单元格：不定 Dock 时按钮只有默认 75px 宽，
+                // “添加为一段”这类 5 字文本会被裁掉，位置也跟着乱。
+                Dock = DockStyle.Fill
             };
             b.FlatAppearance.BorderSize = 1;
             b.FlatAppearance.BorderColor = Theme.Border;

@@ -131,42 +131,25 @@ namespace VideoRename
                 string[] files = (string[])e.Data.GetData(DataFormats.FileDrop);
                 owner.AddFiles(files.ToList());
             };
-            // 点击卡片=选中/取消；拖动卡片=把选中的卡片合到其他卡片
-            base.MouseDown += (s, e) =>
-            {
-                if (e.Button == MouseButtons.Left)
-                {
-                    dragArmed = true;
-                    dragMoved = false;
-                    dragStartPt = e.Location;
-                }
-            };
-            base.MouseMove += (s, e) =>
-            {
-                if (dragArmed && !dragMoved)
-                {
-                    if (Math.Abs(e.X - dragStartPt.X) + Math.Abs(e.Y - dragStartPt.Y) > 6)
-                    {
-                        dragMoved = true;
-                        StartMergeDrag();
-                    }
-                }
-            };
-            base.MouseUp += (s, e) =>
-            {
-                if (dragArmed)
-                {
-                    dragArmed = false;
-                    if (!dragMoved)
-                    {
-                        // 纯点击：切换选中，交给 MainForm 汇总状态
-                        bool next = !selected;
-                        selected = next;
-                        owner.ToggleCardSelected(this, next);
-                        Invalidate();
-                    }
-                }
-            };
+            // 点击卡片=选中/取消；拖动卡片=把选中的卡片合到其他卡片。
+            // 子控件（文字标签、缩略图）会吃掉鼠标事件，不挂到它们身上，
+            // 点名字/点缩略图就选不中卡片，高亮出不来——这就是之前高亮时灵时不灵的原因。
+            base.MouseDown += Card_MouseDown;
+            base.MouseMove += Card_MouseMove;
+            base.MouseUp += Card_MouseUp;
+            lblName.MouseDown += Card_MouseDown;
+            lblName.MouseMove += Card_MouseMove;
+            lblName.MouseUp += Card_MouseUp;
+            lblMeta.MouseDown += Card_MouseDown;
+            lblMeta.MouseMove += Card_MouseMove;
+            lblMeta.MouseUp += Card_MouseUp;
+            lblStatus.MouseDown += Card_MouseDown;
+            lblStatus.MouseMove += Card_MouseMove;
+            lblStatus.MouseUp += Card_MouseUp;
+            // 缩略图：点 = 播放（不切换选中），拖 = 合并拖拽；MouseUp 只复位。
+            thumb.MouseDown += Card_MouseDown;
+            thumb.MouseMove += Card_MouseMove;
+            thumb.MouseUp += (s, e) => { dragArmed = false; };
             ToolTip toolTip = new ToolTip();
             toolTip.SetToolTip(thumb, item.isImage ? "封面图片" : "点击播放视频");
             toolTip.SetToolTip(btnFrame, "点击选取视频帧作为封面");
@@ -176,6 +159,45 @@ namespace VideoRename
         }
 
         private static readonly string MergeDragFormat = "VideoRenameCardMerge";
+
+        private void Card_MouseDown(object sender, MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                dragArmed = true;
+                dragMoved = false;
+                dragStartPt = e.Location;
+            }
+        }
+
+        private void Card_MouseMove(object sender, MouseEventArgs e)
+        {
+            // 只有按住左键才算拖拽；否则一次缩略图点击后残留的 dragArmed 会在悬停移动时误触发拖拽。
+            if (dragArmed && !dragMoved && e.Button == MouseButtons.Left)
+            {
+                if (Math.Abs(e.X - dragStartPt.X) + Math.Abs(e.Y - dragStartPt.Y) > 6)
+                {
+                    dragMoved = true;
+                    StartMergeDrag();
+                }
+            }
+        }
+
+        private void Card_MouseUp(object sender, MouseEventArgs e)
+        {
+            if (dragArmed)
+            {
+                dragArmed = false;
+                if (!dragMoved)
+                {
+                    // 纯点击：切换选中，交给 MainForm 汇总状态
+                    bool next = !selected;
+                    selected = next;
+                    owner.ToggleCardSelected(this, next);
+                    Invalidate();
+                }
+            }
+        }
 
         private void StartMergeDrag()
         {
