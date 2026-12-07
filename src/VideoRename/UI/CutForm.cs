@@ -168,10 +168,12 @@ namespace VideoRename
                 Dock = DockStyle.Fill,
                 ColumnCount = 5
             };
+            // 输入框要 185 宽：TimeInputControl 默认宽 180（Consolas 12pt 写 12 个字符），
+            // 原来 170 会把最后一个字符裁掉（终点框的末尾 0 只剩一半）。
             timeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 56));
-            timeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 170));
+            timeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 185));
             timeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 56));
-            timeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 170));
+            timeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 185));
             timeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             Label lblStart = new Label
             {
