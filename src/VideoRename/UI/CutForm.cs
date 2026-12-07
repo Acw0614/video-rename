@@ -12,7 +12,8 @@ using System.Windows.Forms;
 namespace VideoRename
 {
     // 无损剪辑窗体，两种模式：
-    //   1) 单视频多段：卡片点「剪辑」进入。时间轴拖动设游标，双时间框精确输入起点/终点，
+    //   1) 单视频多段：卡片点「剪辑」进入。双游标滑尺（蓝=起点，金=终点）直接定起止，
+    //      时间框精确输入（和滑尺双向同步），下方帧预览跟最后动过的滑块走，
     //      「添加为一段」累积多段（自动排序、相接合并），确定后由 MainForm 执行多段无损剪切+concat。
     //   2) 多视频合并：把任意多张卡片拖到未选中的卡片上释放进入。列出全部视频、可逐项删，
     //      确定后整段拼接（目标卡名_merged.ext）。
@@ -29,6 +30,11 @@ namespace VideoRename
         private readonly Dictionary<int, Image> previewCache = new Dictionary<int, Image>();
         private readonly object previewCacheLock = new object();
         private System.Windows.Forms.Timer previewTimer;
+        // 拖动时的实时预览：50ms 一 tick，拖动中每 150ms 生成一帧低清预览（240 宽），
+        // 松手后再生成精确帧。光靠 150ms 防抖的话，拖动不松手预览永远不更新。
+        private System.Windows.Forms.Timer livePreviewTimer;
+        private long lastDragPreviewTicks;
+        private bool pendingDragQuality;
         private long previewRequestId;
         private int previewBusy;
         private int previewDirty;
@@ -40,17 +46,16 @@ namespace VideoRename
         private Process previewProcess;
         private bool previewClosing;
 
-        private TrackBar track;
+        // 双游标滑尺：起点滑块（蓝）+ 终点滑块（金），滑尺本身就是起止控制器。
+        private RangeTrackBar rangeTrack;
         private TimeInputControl txtStart;
         private TimeInputControl txtEnd;
         private ListBox segList;
         private ListBox mergeList;
         private Label lblTitle;
-        private Label lblCursor;
         private Label lblInfo;
         private Button btnOk;
         private bool syncing;
-        private bool dragging;
         private List<Segment> segments = new List<Segment>();
         private readonly List<Button> btns = new List<Button>();
 
@@ -87,7 +92,7 @@ namespace VideoRename
             BackColor = Theme.BG;
             ForeColor = Theme.Text;
             Font = new Font("Microsoft YaHei UI", 9f);
-            Size = new Size(680, 900);
+            Size = new Size(680, 660);
             MaximizeBox = false;
             MinimizeBox = false;
 
@@ -98,13 +103,12 @@ namespace VideoRename
                 Padding = new Padding(20)
             };
             table.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));   // 0 标题
-            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));   // 1 时间轴
-            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));   // 2 游标
-            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));   // 3 起止输入
-            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 240));  // 4 帧预览
-            table.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // 5 段列表
-            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));   // 6 汇总
-            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));   // 7 按钮
+            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));   // 1 双游标滑尺
+            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));   // 2 起止输入
+            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 180));  // 3 帧预览
+            table.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // 4 段列表
+            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));   // 5 汇总
+            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));   // 6 按钮
 
             lblTitle = new Label
             {
@@ -116,25 +120,43 @@ namespace VideoRename
             };
             table.Controls.Add(lblTitle, 0, 0);
 
-            track = new TrackBar
+            // 双游标滑尺：蓝滑块=起点，金滑块=终点。滑尺本身就是起止控制器，
+            // 所以"设为起点/设为终点"两个按钮和"游标：..."那行都可以删掉。
+            rangeTrack = new RangeTrackBar
             {
                 Dock = DockStyle.Fill,
                 Maximum = Math.Max(1, (int)(totalSeconds * 1000.0))
             };
-            track.MouseDown += delegate(object s, MouseEventArgs e) { dragging = true; SetCursor(e.X); };
-            track.MouseMove += delegate(object s, MouseEventArgs e) { if (dragging) SetCursor(e.X); };
-            // 松开鼠标时游标已定住：停掉防抖计时，立刻为当前游标生成精确帧。
-            track.MouseUp += delegate(object s, MouseEventArgs e) { dragging = false; previewTimer?.Stop(); if (!previewClosing) RequestPreviewGeneration(); };
-            track.ValueChanged += delegate { if (!syncing) { UpdateCursorLabel(); SchedulePreview(); } };
-            table.Controls.Add(track, 0, 1);
-
-            lblCursor = new Label
+            rangeTrack.StartValueChanged += delegate
             {
-                Dock = DockStyle.Fill,
-                ForeColor = Theme.Dim,
-                TextAlign = ContentAlignment.MiddleLeft
+                if (!syncing)
+                {
+                    syncing = true;
+                    try { txtStart.SetValue(rangeTrack.StartSeconds); }
+                    finally { syncing = false; }
+                }
+                if (rangeTrack.IsDragging) livePreviewTimer?.Start();
+                SchedulePreview();
             };
-            table.Controls.Add(lblCursor, 0, 2);
+            rangeTrack.EndValueChanged += delegate
+            {
+                if (!syncing)
+                {
+                    syncing = true;
+                    try { txtEnd.SetValue(rangeTrack.EndSeconds); }
+                    finally { syncing = false; }
+                }
+                if (rangeTrack.IsDragging) livePreviewTimer?.Start();
+                SchedulePreview();
+            };
+            // 松开鼠标时滑块已定住：停掉实时预览和防抖，立刻为当前滑块生成精确帧。
+            rangeTrack.DragEnded += delegate
+            {
+                livePreviewTimer?.Stop();
+                previewTimer?.Stop();
+                if (!previewClosing) RequestPreviewGeneration(dragQuality: false);
+            };
+            table.Controls.Add(rangeTrack, 0, 1);
 
             TableLayoutPanel timeRow = new TableLayoutPanel
             {
@@ -162,13 +184,28 @@ namespace VideoRename
             };
             txtStart = new TimeInputControl { Dock = DockStyle.Fill };
             txtEnd = new TimeInputControl { Dock = DockStyle.Fill };
+            // 时间框和滑尺双向同步：框里改时间→滑块跟着走；滑块拖动→框里跟着变。
+            txtStart.ValueChanged += delegate
+            {
+                if (syncing) return;
+                syncing = true;
+                try { rangeTrack.StartValue = (int)Math.Round(txtStart.GetValue() * 1000.0); }
+                finally { syncing = false; }
+            };
+            txtEnd.ValueChanged += delegate
+            {
+                if (syncing) return;
+                syncing = true;
+                try { rangeTrack.EndValue = (int)Math.Round(txtEnd.GetValue() * 1000.0); }
+                finally { syncing = false; }
+            };
             timeRow.Controls.Add(lblStart, 0, 0);
             timeRow.Controls.Add(txtStart, 1, 0);
             timeRow.Controls.Add(lblEnd, 2, 0);
             timeRow.Controls.Add(txtEnd, 3, 0);
-            table.Controls.Add(timeRow, 0, 3);
+            table.Controls.Add(timeRow, 0, 2);
 
-            // 段列表 + 右侧按钮列（游标→起点/终点，添加/删除段）
+            // 段列表 + 右侧按钮列（只剩"添加为一段/删除选中段"）
             TableLayoutPanel segArea = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
@@ -177,9 +214,7 @@ namespace VideoRename
             segArea.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             segArea.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
             // 右侧按钮列必须显式定行高：不给定行样式时 TableLayoutPanel 自动分行，
-            // 4 个按钮会被挤到奇怪的位置（有的被裁、有的掉到列表下方）。
-            segArea.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
-            segArea.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+            // 按钮会被挤到奇怪的位置（有的被裁、有的掉到列表下方）。
             segArea.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
             segArea.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
             // 最后一行占满剩余高度当垫片：否则多余高度会被塞进最后一行，
@@ -193,23 +228,17 @@ namespace VideoRename
                 ForeColor = Theme.Text
             };
             segArea.Controls.Add(segList, 0, 0);
-            // 段列表纵跨全部 5 行（含垫片行），占满整个左侧高度；按钮只占上面 4 行。
-            segArea.SetRowSpan(segList, 5);
+            // 段列表纵跨全部 3 行（含垫片行），占满整个左侧高度；按钮只占上面 2 行。
+            segArea.SetRowSpan(segList, 3);
 
-            Button btnSetStart = NewBtn("设为起点", Theme.Text);
-            btnSetStart.Click += delegate { txtStart.SetValue(CursorSeconds()); };
-            Button btnSetEnd = NewBtn("设为终点", Theme.Text);
-            btnSetEnd.Click += delegate { txtEnd.SetValue(CursorSeconds()); };
             Button btnAddSeg = NewBtn("添加为一段", Theme.Gold);
             btnAddSeg.Click += delegate { AddSegment(); };
             Button btnRemoveSeg = NewBtn("删除选中段", Theme.Text);
             btnRemoveSeg.Click += delegate { RemoveSelectedSegment(); };
-            segArea.Controls.Add(btnSetStart, 1, 0);
-            segArea.Controls.Add(btnSetEnd, 1, 1);
-            segArea.Controls.Add(btnAddSeg, 1, 2);
-            segArea.Controls.Add(btnRemoveSeg, 1, 3);
+            segArea.Controls.Add(btnAddSeg, 1, 0);
+            segArea.Controls.Add(btnRemoveSeg, 1, 1);
 
-            // 帧预览：显示游标所在时刻的画面。光有游标看不到内容，没法对准剪辑点。
+            // 帧预览：显示当前滑块所在时刻的画面。光有游标看不到内容，没法对准剪辑点。
             picPreview = new PictureBox
             {
                 Dock = DockStyle.Fill,
@@ -221,7 +250,7 @@ namespace VideoRename
             {
                 if (picPreview.Image == null)
                 {
-                    string msg = string.IsNullOrEmpty(ffmpegPath) ? "需要 ffmpeg.exe 才能预览" : "拖动时间轴，预览当前帧…";
+                    string msg = string.IsNullOrEmpty(ffmpegPath) ? "需要 ffmpeg.exe 才能预览" : "拖动滑尺，预览当前帧…";
                     using (var brush = new SolidBrush(Theme.Dimmer))
                     {
                         var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
@@ -229,8 +258,8 @@ namespace VideoRename
                     }
                 }
             };
-            table.Controls.Add(picPreview, 0, 4);
-            table.Controls.Add(segArea, 0, 5);
+            table.Controls.Add(picPreview, 0, 3);
+            table.Controls.Add(segArea, 0, 4);
 
             lblInfo = new Label
             {
@@ -238,7 +267,7 @@ namespace VideoRename
                 ForeColor = Theme.Dim,
                 TextAlign = ContentAlignment.MiddleLeft
             };
-            table.Controls.Add(lblInfo, 0, 6);
+            table.Controls.Add(lblInfo, 0, 5);
 
             TableLayoutPanel btnRow = NewBtnRow("剪辑并另存", "取消", () =>
             {
@@ -251,48 +280,54 @@ namespace VideoRename
                 return true;
             });
             btnOk = btnRow.Tag as Button;
-            table.Controls.Add(btnRow, 0, 7);
+            table.Controls.Add(btnRow, 0, 6);
 
             Controls.Add(table);
 
-            // 游标停下 150ms 后生成该时刻的预览帧（防抖，避免拖动时连发 ffmpeg）。
+            // 滑块停下 150ms 后生成该时刻的预览帧（防抖，避免拖动时连发 ffmpeg）。
             previewTimer = new System.Windows.Forms.Timer { Interval = 150 };
-            previewTimer.Tick += (s, e) => { previewTimer.Stop(); if (!previewClosing) RequestPreviewGeneration(); };
+            previewTimer.Tick += (s, e) => { previewTimer.Stop(); if (!previewClosing) RequestPreviewGeneration(dragQuality: false); };
+            // 拖动中的实时预览：50ms 一 tick，拖动时每 150ms 生成一帧低清预览（240 宽），
+            // 画面跟着滑块走；松手后 DragEnded 再生成精确帧。
+            livePreviewTimer = new System.Windows.Forms.Timer { Interval = 50 };
+            livePreviewTimer.Tick += (s, e) =>
+            {
+                if (previewClosing || rangeTrack == null || !rangeTrack.IsDragging) { livePreviewTimer.Stop(); return; }
+                ShowNearestCachedFrame();
+                long nowTicks = DateTime.Now.Ticks;
+                if ((nowTicks - lastDragPreviewTicks) / 10000 >= 150)
+                {
+                    lastDragPreviewTicks = nowTicks;
+                    RequestPreviewGeneration(dragQuality: true);
+                }
+            };
             previewCts = new CancellationTokenSource();
 
-            UpdateCursorLabel();
             RefreshSegments();
-            lblInfo.Text = "共 0 段。拖动时间轴定位游标，或直接输入起止时间，再点「添加为一段」。";
+            lblInfo.Text = "共 0 段。拖动滑尺上的两个滑块分别定起点和终点，或直接输入时间，再点「添加为一段」。";
             lblInfo.ForeColor = Theme.Dim;
         }
 
-        private double CursorSeconds()
+        /// <summary>当前预览该看的时间（秒）：最后动过的那个滑块。</summary>
+        private double PreviewSeconds()
         {
-            return track.Value / 1000.0;
+            if (rangeTrack == null) return 0;
+            return rangeTrack.ActiveSeconds;
         }
 
-        private void SetCursor(int x)
+        /// <summary>当前预览目标（毫秒），供预览管线取缓存/生成。</summary>
+        private int PreviewTargetMs()
         {
-            int w = track.Width;
-            int pad = 12;
-            double ratio = Math.Max(0.0, Math.Min(1.0, (double)(x - pad) / Math.Max(1, w - 2 * pad)));
-            double sec = ratio * totalSeconds;
-            syncing = true;
-            track.Value = Math.Max(0, Math.Min(track.Maximum, (int)(sec * 1000.0)));
-            syncing = false;
-            UpdateCursorLabel();
-        }
-
-        private void UpdateCursorLabel()
-        {
-            double sec = track.Value / 1000.0;
-            lblCursor.Text = "游标：" + FormatTime(sec) + "（总时长 " + FormatTime(totalSeconds) + "）";
+            if (rangeTrack == null) return 0;
+            int ms = rangeTrack.ActiveHandle == RangeTrackBar.Thumb.End ? rangeTrack.EndValue : rangeTrack.StartValue;
+            return Math.Max(0, Math.Min(ms, rangeTrack.Maximum));
         }
 
         private void AddSegment()
         {
-            double s = txtStart.GetValue();
-            double e = txtEnd.GetValue();
+            // 起止以滑尺为准（时间框和滑尺双向同步，读滑尺就是读时间框的值）。
+            double s = rangeTrack.StartSeconds;
+            double e = rangeTrack.EndSeconds;
             if (s < 0 || e <= s || e > totalSeconds)
             {
                 lblInfo.Text = "起点/终点无效：起点≥0、终点要大于起点且不超过总时长";
@@ -493,7 +528,6 @@ namespace VideoRename
             BackColor = Theme.BG;
             ForeColor = Theme.Text;
             if (lblTitle != null) lblTitle.ForeColor = Theme.Title;
-            if (lblCursor != null) lblCursor.ForeColor = Theme.Dim;
             if (lblInfo != null) lblInfo.ForeColor = Theme.Dim;
             if (segList != null)
             {
@@ -505,7 +539,7 @@ namespace VideoRename
                 mergeList.BackColor = Theme.Panel;
                 mergeList.ForeColor = Theme.Text;
             }
-            if (track != null) track.Invalidate();
+            if (rangeTrack != null) rangeTrack.Invalidate();
             if (picPreview != null) picPreview.BackColor = Theme.Drop;
             foreach (Button b in btns)
             {
@@ -543,7 +577,7 @@ namespace VideoRename
             if (previewClosing || picPreview == null) return;
             if (string.IsNullOrEmpty(ffmpegPath) || string.IsNullOrEmpty(videoPath)) return;
             long requestId = Interlocked.Increment(ref previewRequestId);
-            int ms = Math.Max(0, Math.Min(track.Maximum, track.Value));
+            int ms = PreviewTargetMs();
             lock (previewCacheLock)
             {
                 if (previewCache.TryGetValue(ms, out Image cached))
@@ -560,26 +594,28 @@ namespace VideoRename
             }
         }
 
-        private void RequestPreviewGeneration()
+        private void RequestPreviewGeneration(bool dragQuality)
         {
             if (previewClosing) return;
             if (string.IsNullOrEmpty(ffmpegPath) || string.IsNullOrEmpty(videoPath)) return;
             if (Interlocked.CompareExchange(ref previewBusy, 1, 0) != 0)
             {
                 Interlocked.Exchange(ref previewDirty, 1);
+                // 排队等补跑时用最新这次要求的画质（松手后的精确帧不要被拖动中的低清请求盖掉）。
+                pendingDragQuality = dragQuality;
                 return;
             }
-            StartPreviewGeneration();
+            StartPreviewGeneration(dragQuality);
         }
 
-        private void StartPreviewGeneration()
+        private void StartPreviewGeneration(bool dragQuality)
         {
             long requestId = Interlocked.Read(ref previewRequestId);
             long serial = Interlocked.Increment(ref previewGenerationSerial);
             Interlocked.Exchange(ref previewBusy, 1);
-            int targetMs = Math.Max(0, Math.Min(track.Maximum, track.Value));
+            int targetMs = PreviewTargetMs();
             CancellationToken token = previewCts != null ? previewCts.Token : CancellationToken.None;
-            Task task = Task.Run(() => PreviewFrameAsync(requestId, targetMs, token), CancellationToken.None);
+            Task task = Task.Run(() => PreviewFrameAsync(requestId, targetMs, dragQuality, token), CancellationToken.None);
             previewTask = task;
             task.ContinueWith(t =>
             {
@@ -589,13 +625,13 @@ namespace VideoRename
                     Interlocked.Exchange(ref previewBusy, 0);
                     if (!previewClosing && Interlocked.Exchange(ref previewDirty, 0) == 1)
                     {
-                        RequestPreviewGeneration();
+                        RequestPreviewGeneration(pendingDragQuality);
                     }
                 }
             }, TaskScheduler.Default);
         }
 
-        private async Task PreviewFrameAsync(long requestId, int targetMs, CancellationToken token)
+        private async Task PreviewFrameAsync(long requestId, int targetMs, bool dragQuality, CancellationToken token)
         {
             if (previewClosing) return;
             // 排队期间可能已被别的生成填上缓存，先查一次。
@@ -609,7 +645,10 @@ namespace VideoRename
             }
             double sec = FramePickForm.ClampSeekSeconds(totalSeconds, targetMs / 1000.0);
             string secStr = sec.ToString("0.###", CultureInfo.InvariantCulture);
-            string args = FramePickForm.BuildFrameExtractArgs(videoPath, secStr, 480, 3);
+            // 拖动中用 240 宽低清帧（快，画面能跟上滑块）；停稳后用 480 宽精确帧。
+            string args = dragQuality
+                ? FramePickForm.BuildFrameExtractArgs(videoPath, secStr, 240, 5, singleThread: true)
+                : FramePickForm.BuildFrameExtractArgs(videoPath, secStr, 480, 3);
             Process proc = null;
             try
             {
@@ -663,7 +702,7 @@ namespace VideoRename
             if (picPreview == null || !picPreview.IsHandleCreated) return;
             long nowTicks = DateTime.Now.Ticks;
             if ((nowTicks - lastNearestShowTicks) / 10000 < 120) return;
-            int targetMs = Math.Max(0, Math.Min(track.Maximum, track.Value));
+            int targetMs = PreviewTargetMs();
             Bitmap snapshot = null;
             lock (previewCacheLock)
             {
@@ -737,6 +776,9 @@ namespace VideoRename
             try { previewTimer?.Stop(); } catch { }
             try { previewTimer?.Dispose(); } catch { }
             previewTimer = null;
+            try { livePreviewTimer?.Stop(); } catch { }
+            try { livePreviewTimer?.Dispose(); } catch { }
+            livePreviewTimer = null;
             try { previewCts?.Cancel(); } catch { }
             try
             {
