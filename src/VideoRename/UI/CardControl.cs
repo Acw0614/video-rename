@@ -24,7 +24,6 @@ namespace VideoRename
         private Label lblStatus;
         private bool hover;
         private Image thumbImg;
-        private ContextMenuStrip mergeMenu;
         private ToolTip mergeTip;
         public VideoItem Item { get; private set; }
         public bool ThumbStarted { get; set; }
@@ -122,7 +121,7 @@ namespace VideoRename
                 string[] files = (string[])e.Data.GetData(DataFormats.FileDrop);
                 owner.AddFiles(files.ToList());
             };
-            // 点击卡片=选中/取消；右击已选中的视频卡片=弹出无损合并菜单。
+            // 点击卡片=选中/取消；右击已选中的视频卡片=直接打开无损合并。
             // 子控件（文字标签、缩略图）会吃掉鼠标事件，不挂到它们身上，
             // 点名字/点缩略图就选不中卡片，高亮出不来——这就是之前高亮时灵时不灵的原因。
             base.MouseDown += Card_MouseDown;
@@ -145,12 +144,8 @@ namespace VideoRename
             toolTip.SetToolTip(thumb, item.isImage ? "封面图片" : "点击播放视频");
             toolTip.SetToolTip(btnFrame, "点击选取视频帧作为封面");
             toolTip.SetToolTip(btnTrim, "点击无损剪辑，另存为新文件");
-            // 高亮的视频卡片上悬浮：提示右击合并；右击菜单里只有"无损合并"一项。
+            // 高亮的视频卡片上悬浮：提示右击合并（右击直接打开合并窗，不再经过一层菜单）。
             mergeTip = new ToolTip();
-            mergeMenu = new ContextMenuStrip();
-            var miMerge = new ToolStripMenuItem("无损合并");
-            miMerge.Click += delegate { DoMerge(); };
-            mergeMenu.Items.Add(miMerge);
             UpdateMergeTip();
             base.Resize += delegate { LayoutButtons(); };
             LayoutButtons();
@@ -166,9 +161,8 @@ namespace VideoRename
             }
             else if (e.Button == MouseButtons.Right && selected && !Item.isImage)
             {
-                // 高亮的视频卡片上右击：弹出无损合并菜单。
-                // 用屏幕坐标，避免发送方是子控件（标签/缩略图）时位置错位。
-                mergeMenu?.Show(Cursor.Position);
+                // 高亮的视频卡片上右击：直接打开无损合并（菜单只有一项，再弹一层菜单是多余步骤）。
+                DoMerge();
             }
         }
 
@@ -200,7 +194,7 @@ namespace VideoRename
             }
         }
 
-        // 右击菜单：无损合并。只认视频卡片，至少两个才开合并窗——
+        // 右击直接合并。只认视频卡片，至少两个才开合并窗——
         // 这就是之前"只选中一个卡片也弹出无损合并"的 bug 根源：拖拽合并把
         // 选中列表直接传给合并窗，1 个也照开；而且拖放目标根本没进合并列表。
         private void DoMerge()
