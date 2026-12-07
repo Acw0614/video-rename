@@ -174,11 +174,14 @@ namespace VideoRename
             };
             // 输入框要 185 宽：TimeInputControl 默认宽 180（Consolas 12pt 写 12 个字符），
             // 原来 170 会把最后一个字符裁掉（终点框的末尾 0 只剩一半）。
+            // 第 4 列用 AutoSize 而不用 Percent：列宽跟着标签内容走，标签永远不会被挤裁。
+            // 之前用 Percent 时，第 4 列宽度全看表格实际宽度，一旦被挤窄，
+            // 没开 AutoEllipsis 的标签就把超宽部分静默裁掉，只剩裸「总时长」。
             timeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 56));
             timeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 185));
             timeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 56));
             timeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 185));
-            timeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            timeRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             Label lblStart = new Label
             {
                 Text = "起点",
@@ -197,10 +200,12 @@ namespace VideoRename
             txtEnd = new TimeInputControl { Dock = DockStyle.Fill };
             // 终点框右边显示总时长（单视频模式才有；合并模式没有单一总时长）。
             // 读不到时长时显示"未知"而不是留空，不然看着像显示坏了。
+            // AutoSize：标签宽度跟着文字走，配第 4 列的 AutoSize，文字再长也不会被裁。
             Label lblTotal = new Label
             {
                 Text = totalSeconds > 0 ? "总时长 " + FormatTime(totalSeconds) : "总时长 未知",
-                Dock = DockStyle.Fill,
+                AutoSize = true,
+                Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Bottom,
                 TextAlign = ContentAlignment.MiddleLeft,
                 ForeColor = Theme.Dim
             };
