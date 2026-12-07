@@ -30,6 +30,10 @@ namespace VideoRename
         private int endValue;
         private Thumb dragHandle = Thumb.None;
         private Thumb activeHandle = Thumb.Start;
+        // 两个滑块命中区重叠时（刚打开都在 0 点、或段很短），先不定抓哪个，
+        // 等拖动方向出来再定：往右拖抓终点、往左拖抓起点。downX 是按下时的 X。
+        private bool overlapPending;
+        private int downX;
 
         /// <summary>当前正在拖动的滑块（没有拖动时为 None）。</summary>
         public Thumb DragHandle => dragHandle;
@@ -199,10 +203,18 @@ namespace VideoRename
 
             if (nearStart && nearEnd)
             {
-                // 两个滑块重叠：点在中心线左侧抓起点，右侧抓终点。
-                dragHandle = e.X <= startX ? Thumb.Start : Thumb.End;
+                // 两个滑块的命中区重叠：别按左右半边硬分——点在中心抓到的起点会被
+                // 终点卡住（起点≤终点），往右拖一点都不动，看着像滑块坏了。
+                // 先记下按下位置，等拖动方向出来再定：往右拖抓终点、往左拖抓起点，
+                // 重叠时拖动方向就是唯一能动的那个滑块。
+                overlapPending = true;
+                downX = e.X;
+                dragHandle = Thumb.None;
+                Capture = true;
+                return;
             }
-            else if (nearStart)
+
+            if (nearStart)
             {
                 dragHandle = Thumb.Start;
             }
@@ -235,6 +247,16 @@ namespace VideoRename
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            if (overlapPending)
+            {
+                // 重叠时按第一次拖动方向定抓哪个滑块。3px 死区防手抖：
+                // 刚按下时鼠标 1px 的抖动不算方向。
+                if (e.X - downX >= 3) dragHandle = Thumb.End;
+                else if (downX - e.X >= 3) dragHandle = Thumb.Start;
+                else return;
+                overlapPending = false;
+                activeHandle = dragHandle;
+            }
             if (dragHandle == Thumb.None) return;
             MoveDraggedHandle(e.X);
         }
@@ -242,6 +264,13 @@ namespace VideoRename
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            if (overlapPending)
+            {
+                // 只点了重叠的滑块、没拖：什么都不改。
+                overlapPending = false;
+                Capture = false;
+                return;
+            }
             if (dragHandle == Thumb.None) return;
             dragHandle = Thumb.None;
             Capture = false;

@@ -322,7 +322,7 @@ namespace VideoRename
             previewCts = new CancellationTokenSource();
 
             RefreshSegments();
-            lblInfo.Text = "共 0 段。拖动滑尺上的两个滑块分别定起点和终点，或直接输入时间，再点「添加为一段」。";
+            lblInfo.Text = "共 0 段。拖滑块定起点/终点，或直接输时间，再点「添加为一段」。";
             lblInfo.ForeColor = Theme.Dim;
         }
 
