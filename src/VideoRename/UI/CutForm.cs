@@ -190,9 +190,10 @@ namespace VideoRename
             txtStart = new TimeInputControl { Dock = DockStyle.Fill };
             txtEnd = new TimeInputControl { Dock = DockStyle.Fill };
             // 终点框右边显示总时长（单视频模式才有；合并模式没有单一总时长）。
+            // 读不到时长时显示"未知"而不是留空，不然看着像显示坏了。
             Label lblTotal = new Label
             {
-                Text = totalSeconds > 0 ? "总时长 " + FormatTime(totalSeconds) : string.Empty,
+                Text = totalSeconds > 0 ? "总时长 " + FormatTime(totalSeconds) : "总时长 未知",
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleLeft,
                 ForeColor = Theme.Dim

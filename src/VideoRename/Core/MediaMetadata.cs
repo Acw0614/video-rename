@@ -168,6 +168,16 @@ namespace VideoRename
             {
             }
 
+            // format=duration 读不到（有文件报 N/A）时，用 JSON 探针兜底（和改名读时长同一路）。
+            try
+            {
+                var meta = ReadNameMetadata(ffprobe, file);
+                if (meta.Duration.HasValue) return meta.Duration.Value;
+            }
+            catch
+            {
+            }
+
             return null;
         }
 
