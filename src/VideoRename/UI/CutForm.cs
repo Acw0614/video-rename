@@ -184,6 +184,14 @@ namespace VideoRename
             };
             txtStart = new TimeInputControl { Dock = DockStyle.Fill };
             txtEnd = new TimeInputControl { Dock = DockStyle.Fill };
+            // 终点框右边显示总时长（单视频模式才有；合并模式没有单一总时长）。
+            Label lblTotal = new Label
+            {
+                Text = totalSeconds > 0 ? "总时长 " + FormatTime(totalSeconds) : string.Empty,
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                ForeColor = Theme.Dim
+            };
             // 时间框和滑尺双向同步：框里改时间→滑块跟着走；滑块拖动→框里跟着变。
             txtStart.ValueChanged += delegate
             {
@@ -203,6 +211,7 @@ namespace VideoRename
             timeRow.Controls.Add(txtStart, 1, 0);
             timeRow.Controls.Add(lblEnd, 2, 0);
             timeRow.Controls.Add(txtEnd, 3, 0);
+            timeRow.Controls.Add(lblTotal, 4, 0);
             table.Controls.Add(timeRow, 0, 2);
 
             // 段列表 + 右侧按钮列（只剩"添加为一段/删除选中段"）
