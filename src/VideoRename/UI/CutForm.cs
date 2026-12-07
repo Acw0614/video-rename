@@ -92,7 +92,7 @@ namespace VideoRename
             BackColor = Theme.BG;
             ForeColor = Theme.Text;
             Font = new Font("Microsoft YaHei UI", 9f);
-            Size = new Size(680, 660);
+            Size = new Size(680, 720);
             MaximizeBox = false;
             MinimizeBox = false;
 
@@ -105,10 +105,11 @@ namespace VideoRename
             table.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));   // 0 标题
             table.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));   // 1 双游标滑尺
             table.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));   // 2 起止输入
-            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 180));  // 3 帧预览
+            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 360));  // 3 帧预览（16:9 画面正好铺满宽度，左右不再留空）
             table.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // 4 段列表
             table.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));   // 5 汇总
-            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));   // 6 按钮
+            // 底部按钮行删掉：取消不要了（右上角 × 就是取消），
+            // "剪辑并另存"挪到段列表右侧按钮列最下面，腾出的高度都给预览图。
 
             lblTitle = new Label
             {
@@ -214,7 +215,7 @@ namespace VideoRename
             timeRow.Controls.Add(lblTotal, 4, 0);
             table.Controls.Add(timeRow, 0, 2);
 
-            // 段列表 + 右侧按钮列（只剩"添加为一段/删除选中段"）
+            // 段列表 + 右侧按钮列（"添加为一段/删除选中段/剪辑并另存"，从上到下排）。
             TableLayoutPanel segArea = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
@@ -226,8 +227,9 @@ namespace VideoRename
             // 按钮会被挤到奇怪的位置（有的被裁、有的掉到列表下方）。
             segArea.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
             segArea.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+            segArea.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
             // 最后一行占满剩余高度当垫片：否则多余高度会被塞进最后一行，
-            // “删除选中段”按钮会被拉得很高，段列表也只有一行高。
+            // “剪辑并另存”按钮会被拉得很高，段列表也只有一行高。
             segArea.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             segList = new ListBox
             {
@@ -237,15 +239,31 @@ namespace VideoRename
                 ForeColor = Theme.Text
             };
             segArea.Controls.Add(segList, 0, 0);
-            // 段列表纵跨全部 3 行（含垫片行），占满整个左侧高度；按钮只占上面 2 行。
-            segArea.SetRowSpan(segList, 3);
+            // 段列表纵跨全部 4 行（含垫片行），占满整个左侧高度；按钮只占上面 3 行。
+            segArea.SetRowSpan(segList, 4);
 
             Button btnAddSeg = NewBtn("添加为一段", Theme.Gold);
             btnAddSeg.Click += delegate { AddSegment(); };
             Button btnRemoveSeg = NewBtn("删除选中段", Theme.Text);
             btnRemoveSeg.Click += delegate { RemoveSelectedSegment(); };
+            // 剪辑并另存：从底部按钮行挪到这里（取消不要了，右上角 × 就是取消）。
+            // btnOk 交给它，ApplyTheme 会一直让它保持 Accent 蓝。
+            Button btnSave = NewBtn("剪辑并另存", Color.White);
+            btnSave.BackColor = Theme.Accent;
+            btnSave.Click += delegate
+            {
+                if (segments.Count == 0)
+                {
+                    lblInfo.Text = "请先添加至少一段剪辑区间";
+                    lblInfo.ForeColor = Theme.Err;
+                    return;
+                }
+                DialogResult = DialogResult.OK;
+            };
+            btnOk = btnSave;
             segArea.Controls.Add(btnAddSeg, 1, 0);
             segArea.Controls.Add(btnRemoveSeg, 1, 1);
+            segArea.Controls.Add(btnSave, 1, 2);
 
             // 帧预览：显示当前滑块所在时刻的画面。光有游标看不到内容，没法对准剪辑点。
             picPreview = new PictureBox
@@ -277,19 +295,6 @@ namespace VideoRename
                 TextAlign = ContentAlignment.MiddleLeft
             };
             table.Controls.Add(lblInfo, 0, 5);
-
-            TableLayoutPanel btnRow = NewBtnRow("剪辑并另存", "取消", () =>
-            {
-                if (segments.Count == 0)
-                {
-                    lblInfo.Text = "请先添加至少一段剪辑区间";
-                    lblInfo.ForeColor = Theme.Err;
-                    return false;
-                }
-                return true;
-            });
-            btnOk = btnRow.Tag as Button;
-            table.Controls.Add(btnRow, 0, 6);
 
             Controls.Add(table);
 
@@ -679,10 +684,11 @@ namespace VideoRename
             }
             double sec = FramePickForm.ClampSeekSeconds(totalSeconds, targetMs / 1000.0);
             string secStr = sec.ToString("0.###", CultureInfo.InvariantCulture);
-            // 拖动中用 240 宽低清帧（快，画面能跟上滑块）；停稳后用 480 宽精确帧。
+            // 拖动中用 240 宽低清帧（快，画面能跟上滑块）；停稳后用 640 宽精确帧
+            // （画布现在 640 宽，640 宽的帧正好 1:1 显示，不发虚）。
             string args = dragQuality
                 ? FramePickForm.BuildFrameExtractArgs(videoPath, secStr, 240, 5, singleThread: true)
-                : FramePickForm.BuildFrameExtractArgs(videoPath, secStr, 480, 3);
+                : FramePickForm.BuildFrameExtractArgs(videoPath, secStr, 640, 3);
             Process proc = null;
             try
             {
