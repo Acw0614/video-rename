@@ -159,6 +159,9 @@ namespace VideoRename
             segArea.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
             segArea.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
             segArea.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+            // 最后一行占满剩余高度当垫片：否则多余高度会被塞进最后一行，
+            // “删除选中段”按钮会被拉得很高，段列表也只有一行高。
+            segArea.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             segList = new ListBox
             {
                 Dock = DockStyle.Fill,
@@ -167,6 +170,8 @@ namespace VideoRename
                 ForeColor = Theme.Text
             };
             segArea.Controls.Add(segList, 0, 0);
+            // 段列表纵跨全部 5 行（含垫片行），占满整个左侧高度；按钮只占上面 4 行。
+            segArea.SetRowSpan(segList, 5);
 
             Button btnSetStart = NewBtn("设为起点", Theme.Text);
             btnSetStart.Click += delegate { txtStart.SetValue(CursorSeconds()); };
@@ -319,6 +324,8 @@ namespace VideoRename
             listArea.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             listArea.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110));
             listArea.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+            // 垫片行吸掉剩余高度，否则“删除选中”按钮会被拉高；列表纵跨两行占满高度。
+            listArea.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             mergeList = new ListBox
             {
                 Dock = DockStyle.Fill,
@@ -331,6 +338,7 @@ namespace VideoRename
                 mergeList.Items.Add(Path.GetFileName(v));
             }
             listArea.Controls.Add(mergeList, 0, 0);
+            listArea.SetRowSpan(mergeList, 2);
             Button btnRemoveItem = NewBtn("删除选中", Theme.Text);
             btnRemoveItem.Click += delegate
             {
