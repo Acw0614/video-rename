@@ -466,7 +466,8 @@ namespace VideoRename
         // 无损剪辑：多段另存为「原名_trimmed.ext」，书签随内容平移后写到产物旁。
         public void OpenCut(VideoItem v)
         {
-            if (Media.FindTool("ffmpeg.exe") == null)
+            string ffmpeg = Media.FindTool("ffmpeg.exe");
+            if (ffmpeg == null)
             {
                 MessageBox.Show("无损剪辑需要 ffmpeg.exe（请放到本程序同目录）", "淮 · Video Rename", MessageBoxButtons.OK, MessageBoxIcon.Asterisk);
                 return;
@@ -481,7 +482,7 @@ namespace VideoRename
                     totalSeconds = num.Value;
                 }
             }
-            using CutForm cutForm = new CutForm(v.path, totalSeconds);
+            using CutForm cutForm = new CutForm(v.path, totalSeconds, ffmpeg);
             if (cutForm.ShowDialog(this) != DialogResult.OK)
             {
                 return;

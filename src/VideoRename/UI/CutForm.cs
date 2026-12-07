@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace VideoRename
@@ -18,7 +21,24 @@ namespace VideoRename
     {
         private readonly string videoPath;
         private readonly double totalSeconds;
+        private readonly string ffmpegPath;
         private readonly List<string> mergeVideos;
+        // 游标帧预览（单视频模式）：ffmpeg 管道抽帧 + 毫秒缓存 + 150ms 防抖。
+        // 没有预览只能凭时间数字盲剪——剪辑功能必须能看到游标所在的那一帧。
+        private PictureBox picPreview;
+        private readonly Dictionary<int, Image> previewCache = new Dictionary<int, Image>();
+        private readonly object previewCacheLock = new object();
+        private System.Windows.Forms.Timer previewTimer;
+        private long previewRequestId;
+        private int previewBusy;
+        private int previewDirty;
+        private long previewGenerationSerial;
+        private long previewShownRequestId;
+        private long lastNearestShowTicks;
+        private CancellationTokenSource previewCts;
+        private Task previewTask;
+        private Process previewProcess;
+        private bool previewClosing;
 
         private TrackBar track;
         private TimeInputControl txtStart;
@@ -34,10 +54,11 @@ namespace VideoRename
         private List<Segment> segments = new List<Segment>();
         private readonly List<Button> btns = new List<Button>();
 
-        public CutForm(string videoPath, double totalSeconds)
+        public CutForm(string videoPath, double totalSeconds, string ffmpegPath)
         {
             this.videoPath = videoPath;
             this.totalSeconds = totalSeconds;
+            this.ffmpegPath = ffmpegPath;
             this.mergeVideos = null;
             BuildSingle();
         }
@@ -66,7 +87,7 @@ namespace VideoRename
             BackColor = Theme.BG;
             ForeColor = Theme.Text;
             Font = new Font("Microsoft YaHei UI", 9f);
-            Size = new Size(680, 660);
+            Size = new Size(680, 900);
             MaximizeBox = false;
             MinimizeBox = false;
 
@@ -76,13 +97,14 @@ namespace VideoRename
                 ColumnCount = 1,
                 Padding = new Padding(20)
             };
-            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
-            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
-            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
-            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
-            table.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
-            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));   // 0 标题
+            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));   // 1 时间轴
+            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));   // 2 游标
+            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));   // 3 起止输入
+            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 240));  // 4 帧预览
+            table.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // 5 段列表
+            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));   // 6 汇总
+            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));   // 7 按钮
 
             lblTitle = new Label
             {
@@ -101,8 +123,9 @@ namespace VideoRename
             };
             track.MouseDown += delegate(object s, MouseEventArgs e) { dragging = true; SetCursor(e.X); };
             track.MouseMove += delegate(object s, MouseEventArgs e) { if (dragging) SetCursor(e.X); };
-            track.MouseUp += delegate(object s, MouseEventArgs e) { dragging = false; };
-            track.ValueChanged += delegate { if (!syncing) UpdateCursorLabel(); };
+            // 松开鼠标时游标已定住：停掉防抖计时，立刻为当前游标生成精确帧。
+            track.MouseUp += delegate(object s, MouseEventArgs e) { dragging = false; previewTimer?.Stop(); if (!previewClosing) RequestPreviewGeneration(); };
+            track.ValueChanged += delegate { if (!syncing) { UpdateCursorLabel(); SchedulePreview(); } };
             table.Controls.Add(track, 0, 1);
 
             lblCursor = new Label
@@ -185,7 +208,29 @@ namespace VideoRename
             segArea.Controls.Add(btnSetEnd, 1, 1);
             segArea.Controls.Add(btnAddSeg, 1, 2);
             segArea.Controls.Add(btnRemoveSeg, 1, 3);
-            table.Controls.Add(segArea, 0, 4);
+
+            // 帧预览：显示游标所在时刻的画面。光有游标看不到内容，没法对准剪辑点。
+            picPreview = new PictureBox
+            {
+                Dock = DockStyle.Fill,
+                SizeMode = PictureBoxSizeMode.Zoom,
+                BorderStyle = BorderStyle.FixedSingle,
+                BackColor = Color.FromArgb(255, 20, 20, 20)
+            };
+            picPreview.Paint += (s, e) =>
+            {
+                if (picPreview.Image == null)
+                {
+                    string msg = string.IsNullOrEmpty(ffmpegPath) ? "需要 ffmpeg.exe 才能预览" : "拖动时间轴，预览当前帧…";
+                    using (var brush = new SolidBrush(Theme.Dimmer))
+                    {
+                        var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+                        e.Graphics.DrawString(msg, new Font("Microsoft YaHei UI", 10f), brush, picPreview.ClientRectangle, sf);
+                    }
+                }
+            };
+            table.Controls.Add(picPreview, 0, 4);
+            table.Controls.Add(segArea, 0, 5);
 
             lblInfo = new Label
             {
@@ -193,7 +238,7 @@ namespace VideoRename
                 ForeColor = Theme.Dim,
                 TextAlign = ContentAlignment.MiddleLeft
             };
-            table.Controls.Add(lblInfo, 0, 5);
+            table.Controls.Add(lblInfo, 0, 6);
 
             TableLayoutPanel btnRow = NewBtnRow("剪辑并另存", "取消", () =>
             {
@@ -206,9 +251,14 @@ namespace VideoRename
                 return true;
             });
             btnOk = btnRow.Tag as Button;
-            table.Controls.Add(btnRow, 0, 6);
+            table.Controls.Add(btnRow, 0, 7);
 
             Controls.Add(table);
+
+            // 游标停下 150ms 后生成该时刻的预览帧（防抖，避免拖动时连发 ffmpeg）。
+            previewTimer = new System.Windows.Forms.Timer { Interval = 150 };
+            previewTimer.Tick += (s, e) => { previewTimer.Stop(); if (!previewClosing) RequestPreviewGeneration(); };
+            previewCts = new CancellationTokenSource();
 
             UpdateCursorLabel();
             RefreshSegments();
@@ -456,6 +506,7 @@ namespace VideoRename
                 mergeList.ForeColor = Theme.Text;
             }
             if (track != null) track.Invalidate();
+            if (picPreview != null) picPreview.BackColor = Theme.Drop;
             foreach (Button b in btns)
             {
                 if (b != btnOk)
@@ -472,6 +523,242 @@ namespace VideoRename
         {
             base.OnShown(e);
             ApplyTheme();
+            // 打开即为 0 秒游标生成首帧预览。
+            SchedulePreview();
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            StopPreview();
+            base.OnFormClosing(e);
+        }
+
+        // ---------------- 游标帧预览（单视频模式） ----------------
+        // 抽帧方式复用 FramePickForm：ffmpeg 管道出 PNG + 毫秒缓存 + 150ms 防抖。
+        // 生成串行化（busy/dirty）：一次只跑一个 ffmpeg，期间来的新目标记下来跑完再补——
+        // 否则连续微调会互相取消、预览永远出不来（FramePickForm 的教训）。
+
+        private void SchedulePreview()
+        {
+            if (previewClosing || picPreview == null) return;
+            if (string.IsNullOrEmpty(ffmpegPath) || string.IsNullOrEmpty(videoPath)) return;
+            long requestId = Interlocked.Increment(ref previewRequestId);
+            int ms = Math.Max(0, Math.Min(track.Maximum, track.Value));
+            lock (previewCacheLock)
+            {
+                if (previewCache.TryGetValue(ms, out Image cached))
+                {
+                    ShowPreviewImage(cached, requestId);
+                    return;
+                }
+            }
+            ShowNearestCachedFrame();
+            if (previewTimer != null)
+            {
+                previewTimer.Stop();
+                previewTimer.Start();
+            }
+        }
+
+        private void RequestPreviewGeneration()
+        {
+            if (previewClosing) return;
+            if (string.IsNullOrEmpty(ffmpegPath) || string.IsNullOrEmpty(videoPath)) return;
+            if (Interlocked.CompareExchange(ref previewBusy, 1, 0) != 0)
+            {
+                Interlocked.Exchange(ref previewDirty, 1);
+                return;
+            }
+            StartPreviewGeneration();
+        }
+
+        private void StartPreviewGeneration()
+        {
+            long requestId = Interlocked.Read(ref previewRequestId);
+            long serial = Interlocked.Increment(ref previewGenerationSerial);
+            Interlocked.Exchange(ref previewBusy, 1);
+            int targetMs = Math.Max(0, Math.Min(track.Maximum, track.Value));
+            CancellationToken token = previewCts != null ? previewCts.Token : CancellationToken.None;
+            Task task = Task.Run(() => PreviewFrameAsync(requestId, targetMs, token), CancellationToken.None);
+            previewTask = task;
+            task.ContinueWith(t =>
+            {
+                // 只有"最新一次生成"结束时才释放占用，并把期间攒下的最新目标补跑一次。
+                if (Interlocked.Read(ref previewGenerationSerial) == serial)
+                {
+                    Interlocked.Exchange(ref previewBusy, 0);
+                    if (!previewClosing && Interlocked.Exchange(ref previewDirty, 0) == 1)
+                    {
+                        RequestPreviewGeneration();
+                    }
+                }
+            }, TaskScheduler.Default);
+        }
+
+        private async Task PreviewFrameAsync(long requestId, int targetMs, CancellationToken token)
+        {
+            if (previewClosing) return;
+            // 排队期间可能已被别的生成填上缓存，先查一次。
+            lock (previewCacheLock)
+            {
+                if (previewCache.TryGetValue(targetMs, out Image cached))
+                {
+                    ShowPreviewImage(cached, requestId);
+                    return;
+                }
+            }
+            double sec = FramePickForm.ClampSeekSeconds(totalSeconds, targetMs / 1000.0);
+            string secStr = sec.ToString("0.###", CultureInfo.InvariantCulture);
+            string args = FramePickForm.BuildFrameExtractArgs(videoPath, secStr, 480, 3);
+            Process proc = null;
+            try
+            {
+                MediaProcessResult result = await MediaProcessRunner.RunAsync(
+                    ffmpegPath,
+                    args,
+                    TimeSpan.FromSeconds(10),
+                    captureStandardOutput: true,
+                    captureStandardError: true,
+                    cancellationToken: token,
+                    processStarted: p => { proc = p; previewProcess = p; });
+                if (result.TimedOut || result.Canceled || result.ExitCode != 0) return;
+                byte[] bytes = result.StandardOutputBytes;
+                if (bytes == null || bytes.Length == 0) return;
+                Image newImage;
+                using (var ms = new MemoryStream(bytes))
+                using (var img = Image.FromStream(ms, false, false))
+                {
+                    // 立刻拷一份位图，和输出流脱钩，避免流释放后画图抛错。
+                    newImage = new Bitmap(img);
+                }
+                lock (previewCacheLock)
+                {
+                    if (previewCache.Count >= 20)
+                    {
+                        int oldest = previewCache.Keys.Min();
+                        previewCache[oldest]?.Dispose();
+                        previewCache.Remove(oldest);
+                    }
+                    previewCache[targetMs] = newImage;
+                }
+                ShowPreviewImage(newImage, requestId);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"预览帧生成失败：{ex.Message}");
+            }
+            finally
+            {
+                if (proc != null && ReferenceEquals(previewProcess, proc))
+                {
+                    previewProcess = null;
+                }
+            }
+        }
+
+        // 拖动时先拿缓存里最近的一帧顶上，让画面跟着动；精确帧随后补上。
+        // 节流 120ms，避免每动一格就往 UI 队列塞一次刷新。
+        private void ShowNearestCachedFrame()
+        {
+            if (picPreview == null || !picPreview.IsHandleCreated) return;
+            long nowTicks = DateTime.Now.Ticks;
+            if ((nowTicks - lastNearestShowTicks) / 10000 < 120) return;
+            int targetMs = Math.Max(0, Math.Min(track.Maximum, track.Value));
+            Bitmap snapshot = null;
+            lock (previewCacheLock)
+            {
+                if (previewCache.Count > 0)
+                {
+                    int nearestKey = previewCache.Keys.OrderBy(k => Math.Abs(k - targetMs)).First();
+                    if (previewCache.TryGetValue(nearestKey, out Image nearest))
+                    {
+                        try { snapshot = new Bitmap(nearest); }
+                        catch (Exception ex) { Logger.Warn($"预览图复制失败：{ex.Message}"); }
+                    }
+                }
+            }
+            if (snapshot == null) return;
+            lastNearestShowTicks = nowTicks;
+            UiThread.InvokeAsync(picPreview, () =>
+            {
+                if (previewClosing) { try { snapshot.Dispose(); } catch { } return; }
+                try
+                {
+                    var old = picPreview.Image;
+                    picPreview.Image = snapshot;
+                    old?.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    try { snapshot.Dispose(); } catch { }
+                    Logger.Warn($"预览图刷新失败：{ex.Message}");
+                }
+            });
+        }
+
+        // 渐进式刷新：只要比"已经画到界面上的那一次"新就画。
+        // 不要求等于最新请求号——否则连续微调时每个结果都被判过期丢弃，预览一直不动。
+        private void ShowPreviewImage(Image image, long requestId)
+        {
+            if (picPreview == null || !picPreview.IsHandleCreated) return;
+            long shownBefore = Interlocked.Read(ref previewShownRequestId);
+            if (requestId <= shownBefore) return;
+            Interlocked.Exchange(ref previewShownRequestId, requestId);
+            // image 可能来自 previewCache，随时会被淘汰或关窗清理时 Dispose：
+            // 必须在缓存锁内完成复制，否则画到一半源图被释放会在 UI 线程抛错。
+            Bitmap snapshot = null;
+            lock (previewCacheLock)
+            {
+                try { if (image != null) snapshot = new Bitmap(image); }
+                catch (Exception ex) { Logger.Warn($"预览图复制失败：{ex.Message}"); }
+            }
+            if (snapshot == null) return;
+            UiThread.InvokeAsync(picPreview, () =>
+            {
+                if (previewClosing) { try { snapshot.Dispose(); } catch { } return; }
+                try
+                {
+                    var old = picPreview.Image;
+                    picPreview.Image = snapshot;
+                    old?.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    try { snapshot.Dispose(); } catch { }
+                    Logger.Warn($"预览图刷新失败：{ex.Message}");
+                }
+            });
+        }
+
+        private void StopPreview()
+        {
+            if (previewClosing) return;
+            previewClosing = true;
+            try { previewTimer?.Stop(); } catch { }
+            try { previewTimer?.Dispose(); } catch { }
+            previewTimer = null;
+            try { previewCts?.Cancel(); } catch { }
+            try
+            {
+                if (previewProcess != null && !previewProcess.HasExited)
+                {
+                    previewProcess.Kill(entireProcessTree: true);
+                }
+            }
+            catch { }
+            // 等正在跑的生成结束（最多 1.5 秒），避免关窗后还往已释放的 PictureBox 上画图。
+            try { previewTask?.Wait(1500); } catch { }
+            lock (previewCacheLock)
+            {
+                foreach (var kv in previewCache)
+                {
+                    try { kv.Value?.Dispose(); } catch { }
+                }
+                previewCache.Clear();
+            }
+            try { picPreview?.Image?.Dispose(); } catch { }
+            if (picPreview != null) picPreview.Image = null;
+            try { previewCts?.Dispose(); } catch { }
         }
 
         private static string FormatTime(double sec)
