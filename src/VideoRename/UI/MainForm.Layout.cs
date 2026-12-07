@@ -58,6 +58,8 @@ namespace VideoRename
                 BackColor = Theme.Panel
             };
             header.MouseDown += TitleBar_MouseDown;
+            // 双击标题栏切换最大化/还原（无边框窗体默认没有这个行为，得自己加）。
+            header.DoubleClick += TitleBar_DoubleClick;
             logo = new Label
             {
                 Text = "淮 · Video Rename",
@@ -67,6 +69,7 @@ namespace VideoRename
                 Location = new Point(24, 15)
             };
             logo.MouseDown += TitleBar_MouseDown;
+            logo.DoubleClick += TitleBar_DoubleClick;
             sub = new Label
             {
                 Text = "批量重命名 · 封面替换 · 画质无损",
@@ -76,6 +79,7 @@ namespace VideoRename
                 Location = new Point(24, 44)
             };
             sub.MouseDown += TitleBar_MouseDown;
+            sub.DoubleClick += TitleBar_DoubleClick;
             btnMin = new DotButton("min");
             btnMin.Click += delegate
             {
@@ -448,6 +452,12 @@ namespace VideoRename
                 ReleaseCapture();
                 SendMessage(base.Handle, 161, (IntPtr)2, IntPtr.Zero);
             }
+        }
+
+        // 双击标题栏：最大化/还原来回切（和右上角那个最大化圆点同一个动作）。
+        private void TitleBar_DoubleClick(object sender, EventArgs e)
+        {
+            base.WindowState = ((base.WindowState != FormWindowState.Maximized) ? FormWindowState.Maximized : FormWindowState.Normal);
         }
 
 

@@ -347,17 +347,31 @@ namespace VideoRename
       {
           cardsPanel.SuspendLayout();
           cardsPanel.Controls.Clear();
-            const int fixedCardWidth = 800;
-            int cardWidth = Math.Min(fixedCardWidth, cardsPanel.ClientSize.Width);
-            int x = Math.Max(0, (cardsPanel.ClientSize.Width - cardWidth) / 2);
-           int y = 0;
-            foreach (CardControl card in cards)
+            // 卡片改走响应式多列：面板够宽就并排多列，最大化时不再挤在中间一条窄列里。
+            // 单列时保持老样子（最宽 800 居中）；多列时卡片铺满整个宽度。
+            const int minCardWidth = 520;
+            const int maxCardWidth = 800;
+            const int gap = 16;
+            int panelW = cardsPanel.ClientSize.Width;
+            int columns = Math.Max(1, (panelW + gap) / (minCardWidth + gap));
+            int cardWidth = (panelW - (columns - 1) * gap) / columns;
+            int x0 = 0;
+            if (cardWidth > maxCardWidth)
             {
-                card.SetBounds(x, y, cardWidth, 100);
-                y += 112;
+                cardWidth = maxCardWidth;
+                x0 = Math.Max(0, (panelW - (columns * cardWidth + (columns - 1) * gap)) / 2);
+            }
+            int rows = (cards.Count + columns - 1) / columns;
+            for (int i = 0; i < cards.Count; i++)
+            {
+                int col = i % columns;
+                int row = i / columns;
+                CardControl card = cards[i];
+                card.SetBounds(x0 + col * (cardWidth + gap), row * 112, cardWidth, 100);
                 cardsPanel.Controls.Add(card);
             }
-            cardsPanel.AutoScrollMinSize = new Size(0, Math.Max(0, y + 4));
+            int totalH = rows <= 0 ? 0 : (rows - 1) * 112 + 100 + 4;
+            cardsPanel.AutoScrollMinSize = new Size(0, Math.Max(0, totalH));
             cardsPanel.ResumeLayout(true);
             cardsPanel.Invalidate();
         }

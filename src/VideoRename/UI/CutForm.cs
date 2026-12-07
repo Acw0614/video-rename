@@ -95,7 +95,8 @@ namespace VideoRename
             // 注意：这里必须用 ClientSize 而不能用 Size。Size 含标题栏和边框，
             // 客户区实际会比 720 矮一截，段列表那一行的 Percent 行被挤小，
             // 最下面的"剪辑并另存"（蓝色按钮）就会被裁掉只剩一条边。
-            ClientSize = new Size(680, 740);
+            // 高度 696：再把底部那块空白垫片（约 44px）也去掉，窗口上下收紧。
+            ClientSize = new Size(680, 696);
             MaximizeBox = false;
             MinimizeBox = false;
 
