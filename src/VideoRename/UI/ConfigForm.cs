@@ -193,11 +193,11 @@ namespace VideoRename
             };
             btnCancel.FlatAppearance.BorderColor = Theme.Border;
             btnCancel.FlatAppearance.BorderSize = 1;
-            btnCancel.Text = ContextMenus.Installed() ? "卸载右键菜单" : "安装右键菜单";
+            btnCancel.Text = ContextMenus.Installed() ? "卸载右键" : "安装右键";
             btnCancel.Click += (s, e) =>
             {
                 onContextMenu?.Invoke();
-                btnCancel.Text = ContextMenus.Installed() ? "卸载右键菜单" : "安装右键菜单";
+                btnCancel.Text = ContextMenus.Installed() ? "卸载右键" : "安装右键";
             };
             layout.Controls.Add(btnCancel, 0, 5);
 

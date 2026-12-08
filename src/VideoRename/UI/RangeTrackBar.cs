@@ -37,6 +37,14 @@ namespace VideoRename
         /// <summary>最后动过的滑块：预览跟它走（拖起点看起点那帧，拖终点看终点那帧）。</summary>
         public Thumb ActiveHandle => activeHandle;
 
+        /// <summary>供 CutForm 在“添加为一段”后把活动滑块指回起点：下一次键盘微调/预览跟起点走。</summary>
+        public void SetActiveHandle(Thumb thumb)
+        {
+            if (thumb == Thumb.None) return;
+            activeHandle = thumb;
+            Invalidate();
+        }
+
         public bool IsDragging => dragHandle != Thumb.None;
 
         public int Maximum
