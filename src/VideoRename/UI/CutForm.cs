@@ -423,10 +423,25 @@ namespace VideoRename
             segments = TrimService.NormalizeSegments(segments);
             RefreshSegments();
             UpdateSegmentSummary();
-            // 加完一段，滑尺不动，仍停在刚加的段上——之前自动跳到这段之后的余段，
-            // 滑尺一下跳到还没选的部分、焦点还落在终点滑块上，看着像选错了。
-            // 下一段要另起时自己拖滑块；忘了拖就点添加会报重叠提示。
-            // 活动滑块指回起点：接下来键盘微调/预览都跟起点走。
+            // 正常模式：加完一段，滑尺自动移到这段之后（起点=刚加的段的终点），
+            // 下一段接着往后加，不然滑尺还停在原地，第二段一加就和第一段重叠。
+            // 刚加的段已经到视频末尾了，就回到全片范围，方便再挑前面的段。
+            // 反选模式不跳：补集已经加完，滑尺仍停在排除区间上，方便看/调。
+            // 不管哪种，活动滑块都指回起点：接下来键盘微调/预览都跟起点走，
+            // 不会落在终点滑块上。
+            if (!inverted)
+            {
+                if (e >= totalSeconds)
+                {
+                    rangeTrack.StartValue = 0;
+                    rangeTrack.EndValue = (int)Math.Round(totalSeconds * 1000.0);
+                }
+                else
+                {
+                    rangeTrack.EndValue = (int)Math.Round(totalSeconds * 1000.0);
+                    rangeTrack.StartValue = (int)Math.Round(e * 1000.0);
+                }
+            }
             rangeTrack.SetActiveHandle(RangeTrackBar.Thumb.Start);
         }
 
