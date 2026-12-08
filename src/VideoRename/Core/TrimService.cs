@@ -3,18 +3,17 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Threading.Tasks;
 
 namespace VideoRename
 {
     /// <summary>
     /// 无损剪辑（流复制、不重编码）与多视频整段拼接。
     ///
-    /// 命令与吸附规则沿用实测验证过的无损剪切脚本（trim.ps1）的 3 条关键帧规则：
-    ///   - 起点往后吸到 ≤ 请求起点的最近关键帧，终点往前吸到 ≥ 请求终点的最近关键帧
-    ///     （没有则分别用第一个关键帧 / 文件尾）；
-    ///   - -ss 传吸附后的精确时间戳（F6），-t 传时长 —— 绝不用 -to：
+    /// 切段命令沿用实测验证过的无损剪切脚本（trim.ps1）的规则：
+    ///   - -ss 传精确时间戳（F6），-t 传时长 —— 绝不用 -to：
     ///     输入端 -ss 之下 -to 从 seek 后的流起点算起，会切出远长于请求的结果；
-    ///   - 关键帧用 ffprobe 读包索引（flags 含 K）获取，不解码，大文件秒级扫完。
+    ///   - 起止按请求原样传给 ffmpeg，-c copy 的 seek 自行落到关键帧。
     ///
     /// 多段与多视频的合并走 ffmpeg concat 解复用器 + -c copy：同源文件参数一致，
     /// 流复制即无损；不同参数的输入会由 ffmpeg 报错，如实回报给用户。
@@ -27,107 +26,12 @@ namespace VideoRename
         {
             public bool Success;
             public string Error;
-            public string OutputPath;
-            public List<string> Notes = new List<string>();
         }
 
         // 流复制远快于重编码，超时给足但不必像封面写入那么长。
         private static readonly TimeSpan TrimTimeout = TimeSpan.FromMinutes(15);
         private static readonly TimeSpan MergeTimeout = TimeSpan.FromMinutes(30);
 
-        /// <summary>
-        /// 扫描视频的关键帧位置（秒，升序）。ffprobe 读包索引，不解码。
-        /// 失败（工具缺失/输出异常）返回空列表 —— 调用方按「无关键帧信息」降级处理。
-        /// </summary>
-        public static List<double> ScanKeyframes(string video, string ffprobeOverride = null)
-        {
-            var result = new List<double>();
-            try
-            {
-                string ffprobe = ffprobeOverride ?? Media.FindTool("ffprobe.exe");
-                if (ffprobe == null)
-                {
-                    Logger.Warn("无损剪辑：找不到 ffprobe.exe，无法扫描关键帧");
-                    return result;
-                }
-
-                string args = string.Format(
-                    "-v error -select_streams v:0 -show_entries packet=pts_time,flags -of csv=p=0 \"{0}\"",
-                    video);
-                MediaProcessResult run = MediaProcessRunner.Run(
-                    ffprobe, args, TimeSpan.FromSeconds(60),
-                    captureStandardOutput: true, captureStandardError: true);
-                if (run.ExitCode != 0 || run.TimedOut || run.Canceled)
-                {
-                    Logger.Warn($"无损剪辑：关键帧扫描失败 exit={run.ExitCode} timedOut={run.TimedOut} stderr={run.StandardError}");
-                    return result;
-                }
-
-                foreach (string line in Encoding.UTF8.GetString(run.StandardOutputBytes).Split('\n'))
-                {
-                    string trimmed = line.TrimEnd('\r').Trim();
-                    if (trimmed.Length == 0) continue;
-                    string[] parts = trimmed.Split(',');
-                    if (parts.Length < 2) continue;
-                    if (!parts[1].Contains("K")) continue; // flags 含 K 才是关键帧
-                    if (double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double t))
-                        result.Add(t);
-                }
-                result.Sort();
-                Logger.Info($"无损剪辑：关键帧扫描完成 {Path.GetFileName(video)}，共 {result.Count} 个");
-            }
-            catch (Exception ex)
-            {
-                Logger.Warn($"无损剪辑：关键帧扫描异常：{ex.Message}");
-            }
-            return result;
-        }
-
-        /// <summary>
-        /// 把请求区间吸附到关键帧上：起点往后吸、终点往前吸，保证请求内容完整保留。
-        /// 无关键帧信息时原样返回请求区间。snappedEnd 不晚于 snappedStart（关键帧全在
-        /// 区间外等异常情形）时退回请求区间。
-        /// </summary>
-        public static Segment SnapSegment(List<double> keyframes, double totalDuration, double askStart, double askEnd, out string note)
-        {
-            note = string.Empty;
-            double snappedStart = askStart;
-            double snappedEnd = askEnd;
-
-            if (keyframes != null && keyframes.Count > 0)
-            {
-                double? backStart = null;
-                foreach (double k in keyframes)
-                    if (k <= askStart) backStart = k;
-                if (backStart == null) backStart = keyframes[0];
-
-                double? fwdEnd = null;
-                foreach (double k in keyframes)
-                    if (k >= askEnd) { fwdEnd = k; break; }
-                if (fwdEnd == null) fwdEnd = totalDuration;
-
-                snappedStart = backStart.Value;
-                snappedEnd = fwdEnd.Value;
-
-                double lead = askStart - backStart.Value;
-                double tail = fwdEnd.Value - askEnd;
-                if (lead > 0.01 && tail > 0.01)
-                    note = $"为对齐关键帧，前后各多保留 {lead:F2}s / {tail:F2}s";
-                else if (lead > 0.01)
-                    note = $"起点对齐关键帧，多保留 {lead:F2}s";
-                else if (tail > 0.01)
-                    note = $"终点对齐关键帧，多保留 {tail:F2}s";
-
-                if (snappedEnd <= snappedStart)
-                {
-                    snappedStart = askStart;
-                    snappedEnd = askEnd;
-                    note = "关键帧不可用，按请求区间剪切";
-                }
-            }
-
-            return new Segment(snappedStart, snappedEnd);
-        }
 
         /// <summary>段规范化：按时间排序，重叠或相接的段合并（避免拼接时重复搬运一段画面）。</summary>
         public static List<Segment> NormalizeSegments(List<Segment> segments)
@@ -155,9 +59,10 @@ namespace VideoRename
         }
 
         /// <summary>
-        /// 单视频多段剪辑：逐段流复制切出（吸附后的段），再 concat 无损合并为一个文件。
-        /// segments 应为已吸附的段；这里再做一次规范化作为防御（变化会记日志）。
-        /// 成功后调用方应接着调 <see cref="ApplyTrimBookmarks"/> 让书签跟着走。
+        /// 单视频多段剪辑：逐段流复制切出，再 concat 无损合并为一个文件。
+        /// 只有一段时直接切到输出，省一次 concat（少一次 ffmpeg + 一次中间文件往返）；
+        /// 多段并行切（各段是独立的 ffmpeg 流复制，写不同的临时文件，互不干扰）。
+        /// 这里再做一次规范化作为防御。成功后调用方（MainForm）接着做书签跟随（见 SyncTrimBookmarks）。
         /// </summary>
         public static TrimResult CutAndConcat(string video, List<Segment> segments, string outputPath, string ffmpegOverride = null)
         {
@@ -191,20 +96,37 @@ namespace VideoRename
 
             try
             {
-                // 1. 逐段切出到同目录临时文件
-                var tmpFiles = new List<string>();
-                for (int i = 0; i < normalized.Count; i++)
+                // 1. 逐段切出到同目录临时文件；只有一段时直接切到输出，省一次 concat。
+                //    多段并行：各段是独立的 ffmpeg 流复制，临时文件名各不相同，互不干扰。
+                bool singleSegment = normalized.Count == 1;
+                var tmpFiles = new string[normalized.Count];
+                string cutError = null;
+                object cutErrorLock = new object();
+                Parallel.For(0, normalized.Count, new ParallelOptions { MaxDegreeOfParallelism = 4 }, i =>
                 {
                     Segment seg = normalized[i];
-                    string tmp = Path.Combine(videoDir, $"{tmpPrefix}_{i}{ext}");
-                    string err;
-                    if (!CutSegmentToFile(ffmpeg, video, seg, tmp, ext, out err))
+                    string tmp = singleSegment ? outputPath : Path.Combine(videoDir, $"{tmpPrefix}_{i}{ext}");
+                    if (!CutSegmentToFile(ffmpeg, video, seg, tmp, ext, out string err))
                     {
-                        result.Error = $"第 {i + 1} 段剪切失败：{err}";
-                        return result;
+                        lock (cutErrorLock)
+                        {
+                            if (cutError == null) cutError = $"第 {i + 1} 段剪切失败：{err}";
+                        }
+                        if (singleSegment) TryDelete(tmp); // 失败别留半截产物
+                        return;
                     }
-                    tmpFiles.Add(tmp);
+                    tmpFiles[i] = tmp;
                     Logger.Info($"无损剪辑：第 {i + 1} 段切出完成 {seg.Start:F6}s - {seg.End:F6}s -> {Path.GetFileName(tmp)}");
+                });
+                if (cutError != null)
+                {
+                    result.Error = cutError;
+                    return result;
+                }
+                if (singleSegment)
+                {
+                    result.Success = true;
+                    return result;
                 }
 
                 // 2. concat 合并。list 文件与临时文件同目录，条目用相对文件名，
@@ -215,12 +137,7 @@ namespace VideoRename
                     sb.Append("file '").Append(Path.GetFileName(tmp)).AppendLine("'");
                 File.WriteAllText(listPath, sb.ToString());
 
-                string concatArgs = string.Format(
-                    "-hide_banner -loglevel error -f concat -safe 0 -i \"{0}\" -c copy",
-                    listPath);
-                if (ext == ".mp4" || ext == ".mov" || ext == ".m4v")
-                    concatArgs += " -movflags +faststart";
-                concatArgs += " \"" + outputPath + "\"";
+                string concatArgs = BuildConcatArgs(listPath, ext, outputPath);
 
                 MediaProcessResult run = MediaProcessRunner.Run(
                     ffmpeg, concatArgs, MergeTimeout,
@@ -250,9 +167,6 @@ namespace VideoRename
                 }
 
                 result.Success = true;
-                result.OutputPath = outputPath;
-                if (normalized.Count != (segments?.Count ?? 0))
-                    result.Notes.Add($"有 {segments?.Count ?? 0} 个段因重叠/相接被合并为 {normalized.Count} 段");
                 return result;
             }
             catch (Exception ex)
@@ -304,12 +218,7 @@ namespace VideoRename
                 File.WriteAllText(listPath, sb.ToString());
 
                 string ext = Path.GetExtension(outputPath).ToLowerInvariant();
-                string args = string.Format(
-                    "-hide_banner -loglevel error -f concat -safe 0 -i \"{0}\" -c copy",
-                    listPath);
-                if (ext == ".mp4" || ext == ".mov" || ext == ".m4v")
-                    args += " -movflags +faststart";
-                args += " \"" + outputPath + "\"";
+                string args = BuildConcatArgs(listPath, ext, outputPath);
 
                 MediaProcessResult run = MediaProcessRunner.Run(
                     ffmpeg, args, MergeTimeout,
@@ -339,7 +248,6 @@ namespace VideoRename
                 }
 
                 result.Success = true;
-                result.OutputPath = outputPath;
                 return result;
             }
             catch (Exception ex)
@@ -351,6 +259,20 @@ namespace VideoRename
             {
                 TryDelete(listPath);
             }
+        }
+
+        /// <summary>只有 mp4/mov/m4v 输出才加 +faststart（mkv 拒绝该旗标）。三处共用。</summary>
+        private static bool NeedsFaststart(string ext) => ext == ".mp4" || ext == ".mov" || ext == ".m4v";
+
+        /// <summary>concat 解复用器合并命令：切段合并与多视频拼接共用同一套参数。</summary>
+        private static string BuildConcatArgs(string listPath, string ext, string outputPath)
+        {
+            string args = string.Format(
+                "-hide_banner -loglevel error -f concat -safe 0 -i \"{0}\" -c copy",
+                listPath);
+            if (NeedsFaststart(ext))
+                args += " -movflags +faststart";
+            return args + " \"" + outputPath + "\"";
         }
 
         /// <summary>
@@ -365,7 +287,7 @@ namespace VideoRename
             string args = string.Format(
                 "-hide_banner -loglevel error -stats -ss {0} -i \"{1}\" -t {2} -c copy -avoid_negative_ts make_zero",
                 start, video, len);
-            if (ext == ".mp4" || ext == ".mov" || ext == ".m4v")
+            if (NeedsFaststart(ext))
                 args += " -movflags +faststart";
             args += " \"" + tmpPath + "\"";
 
@@ -396,122 +318,6 @@ namespace VideoRename
                 return false;
             }
             return true;
-        }
-
-        /// <summary>
-        /// 单视频剪辑后的书签跟随：源视频的 .pbf 按段平移（被剪掉区域的书签删除），
-        /// 写到输出视频旁边的同名 .pbf。源没有书签则无事可做；目标已存在书签时不覆盖。
-        /// </summary>
-        public static TrimResult ApplyTrimBookmarks(string sourceVideo, string outputVideo, List<Segment> segments)
-        {
-            var result = new TrimResult();
-            string sourcePbf = Bookmark.FindForVideo(sourceVideo);
-            if (sourcePbf == null)
-            {
-                result.Success = true;
-                result.Notes.Add("源视频没有书签，无需跟随");
-                return result;
-            }
-
-            var shifted = new List<Bookmark.Entry>();
-            int dropped = 0;
-            foreach (Bookmark.Entry entry in Bookmark.Read(sourcePbf))
-            {
-                Bookmark.Entry next = Bookmark.ShiftForTrim(entry, segments);
-                if (next == null) dropped++;
-                else shifted.Add(next);
-            }
-            if (dropped > 0)
-                result.Notes.Add($"{dropped} 条书签落在被剪掉的区域，已随内容删除");
-
-            string targetPbf = Path.Combine(
-                Path.GetDirectoryName(outputVideo) ?? ".",
-                Path.GetFileNameWithoutExtension(outputVideo) + ".pbf");
-            if (File.Exists(targetPbf))
-            {
-                result.Success = true;
-                result.Notes.Add("目标位置已有同名书签，未覆盖");
-                return result;
-            }
-
-            if (!Bookmark.Write(targetPbf, shifted))
-            {
-                result.Error = "书签写出失败";
-                return result;
-            }
-            result.Success = true;
-            result.Notes.Add($"书签已跟随（{shifted.Count} 条）");
-            return result;
-        }
-
-        /// <summary>
-        /// 多视频合并后的书签跟随：各输入视频的 .pbf 按「前面所有视频的累计时长」
-        /// 整体平移后合并写入输出视频旁边的 .pbf。任一输入时长探测失败时放弃写书签
-        /// （偏移量不可靠，宁可不写也不写错位置）；目标已存在书签时不覆盖。
-        /// </summary>
-        public static TrimResult ApplyMergeBookmarks(List<string> videos, string outputVideo, string ffprobeOverride = null)
-        {
-            var result = new TrimResult();
-            string ffprobe = ffprobeOverride ?? Media.FindTool("ffprobe.exe");
-            if (ffprobe == null)
-            {
-                result.Error = "找不到 ffprobe.exe，无法计算书签偏移";
-                return result;
-            }
-
-            var merged = new List<Bookmark.Entry>();
-            double cumulative = 0;
-            try
-            {
-                foreach (string video in videos)
-                {
-                    double? duration = Media.ReadDurationSeconds(ffprobe, video);
-                    if (duration == null || duration <= 0)
-                    {
-                        result.Error = $"无法读取时长，书签偏移不可靠，已跳过书签跟随：{Path.GetFileName(video)}";
-                        return result;
-                    }
-
-                    string pbf = Bookmark.FindForVideo(video);
-                    if (pbf != null)
-                    {
-                        foreach (Bookmark.Entry entry in Bookmark.Read(pbf))
-                            merged.Add(Bookmark.ShiftForMerge(entry, cumulative));
-                    }
-                    cumulative += duration.Value;
-                }
-            }
-            catch (Exception ex)
-            {
-                result.Error = "书签合并异常: " + ex.Message;
-                return result;
-            }
-
-            if (merged.Count == 0)
-            {
-                result.Success = true;
-                result.Notes.Add("各视频都没有书签，无需跟随");
-                return result;
-            }
-
-            string targetPbf = Path.Combine(
-                Path.GetDirectoryName(outputVideo) ?? ".",
-                Path.GetFileNameWithoutExtension(outputVideo) + ".pbf");
-            if (File.Exists(targetPbf))
-            {
-                result.Success = true;
-                result.Notes.Add("目标位置已有同名书签，未覆盖");
-                return result;
-            }
-
-            if (!Bookmark.Write(targetPbf, merged))
-            {
-                result.Error = "书签写出失败";
-                return result;
-            }
-            result.Success = true;
-            result.Notes.Add($"书签已合并跟随（{merged.Count} 条）");
-            return result;
         }
 
         /// <summary>concat 解复用器里的路径转义：单引号包裹，内部单引号写成 '\''。</summary>

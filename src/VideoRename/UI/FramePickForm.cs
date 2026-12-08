@@ -2,11 +2,9 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Threading;
@@ -38,8 +36,6 @@ namespace VideoRename
         // Cache for preview frames to reduce latency (key = milliseconds)
        Dictionary<int, Image> previewCache = new Dictionary<int, Image>();
        System.Windows.Forms.Timer _livePreviewUiTimer;
-        // Picked frame as JPEG bytes (pipe mode)
-        public byte[] PickedFrameBytes { get; private set; }
         private byte[] _lastPreviewBytes;
      bool _draggingTrackBar;
     const int _previewDragDelayTicks = 35;
@@ -206,27 +202,7 @@ namespace VideoRename
             };
             trackBar.SmallChange = 5000;
             trackBar.KeyDown += (s, e) => {
-                if (e.KeyCode == Keys.Left) {
-                    trackBar.Value = Math.Max(trackBar.Minimum, trackBar.Value - 5000);
-                    UpdateTimeDisplay(TrackValueToSeconds(trackBar.Value));
-                    SchedulePreview();
-                    e.Handled = true;
-                } else if (e.KeyCode == Keys.Right) {
-                    trackBar.Value = Math.Min(trackBar.Maximum, trackBar.Value + 5000);
-                    UpdateTimeDisplay(TrackValueToSeconds(trackBar.Value));
-                    SchedulePreview();
-                    e.Handled = true;
-                } else if (e.KeyCode == Keys.Up) {
-                    trackBar.Value = Math.Min(trackBar.Maximum, trackBar.Value + 100);
-                    UpdateTimeDisplay(TrackValueToSeconds(trackBar.Value));
-                    SchedulePreview();
-                    e.Handled = true;
-                } else if (e.KeyCode == Keys.Down) {
-                    trackBar.Value = Math.Max(trackBar.Minimum, trackBar.Value - 100);
-                    UpdateTimeDisplay(TrackValueToSeconds(trackBar.Value));
-                    SchedulePreview();
-                    e.Handled = true;
-                }
+                if (StepTrackByKey(e.KeyCode)) e.Handled = true;
             };
 
             // Row 2: Time input - single textbox with HH:mm:ss.fff format + total duration label + OK button
@@ -244,7 +220,7 @@ var timeInputPanel = new TableLayoutPanel
 
 
             
-            string durationText = totalSeconds > 0 ? FormatTime(totalSeconds) : "未知";
+            string durationText = totalSeconds > 0 ? TimeInputControl.FormatTime(totalSeconds) : "未知";
             
             txtTime = new TimeInputControl
             {
@@ -312,7 +288,7 @@ var timeInputPanel = new TableLayoutPanel
             };
             btnOk.FlatAppearance.BorderColor = Theme.Accent;
             btnOk.FlatAppearance.BorderSize = 1;
-            btnOk.Click += (s, e) => { Seconds = txtTime.GetValue(); PickedFrameBytes = _lastPreviewBytes != null ? (byte[])_lastPreviewBytes.Clone() : null; StopPreview(); DialogResult = DialogResult.OK; Close(); };
+            btnOk.Click += (s, e) => { Seconds = txtTime.GetValue(); StopPreview(); DialogResult = DialogResult.OK; Close(); };
             timeInputPanel.Controls.Add(btnOk, 2, 0);
 
             mainLayout.Controls.Add(timeInputPanel, 0, 2);
@@ -345,27 +321,7 @@ var timeInputPanel = new TableLayoutPanel
             KeyDown += (s, e) => {
                 if (e.KeyCode == Keys.Escape) { StopPreview(); DialogResult = DialogResult.Cancel; Close(); return; }
                 if (txtTime.Focused) return;
-                if (e.KeyCode == Keys.Left) {
-                    trackBar.Value = Math.Max(trackBar.Minimum, trackBar.Value - 5000);
-                    UpdateTimeDisplay(TrackValueToSeconds(trackBar.Value));
-                    SchedulePreview();
-                    e.Handled = true;
-                } else if (e.KeyCode == Keys.Right) {
-                    trackBar.Value = Math.Min(trackBar.Maximum, trackBar.Value + 5000);
-                    UpdateTimeDisplay(TrackValueToSeconds(trackBar.Value));
-                    SchedulePreview();
-                    e.Handled = true;
-                } else if (e.KeyCode == Keys.Up) {
-                    trackBar.Value = Math.Min(trackBar.Maximum, trackBar.Value + 100);
-                    UpdateTimeDisplay(TrackValueToSeconds(trackBar.Value));
-                    SchedulePreview();
-                    e.Handled = true;
-                } else if (e.KeyCode == Keys.Down) {
-                    trackBar.Value = Math.Max(trackBar.Minimum, trackBar.Value - 100);
-                    UpdateTimeDisplay(TrackValueToSeconds(trackBar.Value));
-                    SchedulePreview();
-                    e.Handled = true;
-                }
+                if (StepTrackByKey(e.KeyCode)) e.Handled = true;
             };
            // Initialize time display
            UpdateTimeDisplay(0);
@@ -431,6 +387,22 @@ var timeInputPanel = new TableLayoutPanel
                StartPreviewGeneration();
             }
             base.OnMouseUp(e);
+        }
+
+        // 方向键步进：滑尺 KeyDown 与窗体 KeyDown 原来是两份逐行相同的分支。
+        // ←/→ ±5 秒，↑/↓ ±100 毫秒。窗体级调用前先过 txtTime.Focused 守卫（见 KeyDown）。
+        private bool StepTrackByKey(Keys key)
+        {
+            int delta = 0;
+            if (key == Keys.Left) delta = -5000;
+            else if (key == Keys.Right) delta = 5000;
+            else if (key == Keys.Up) delta = 100;
+            else if (key == Keys.Down) delta = -100;
+            else return false;
+            trackBar.Value = Math.Max(trackBar.Minimum, Math.Min(trackBar.Maximum, trackBar.Value + delta));
+            UpdateTimeDisplay(TrackValueToSeconds(trackBar.Value));
+            SchedulePreview();
+            return true;
         }
 
         private void HandleTrackDragMove(double trackRelativeX)
@@ -606,21 +578,8 @@ if (c is Label l) l.ForeColor = (l.ForeColor == Theme.Dim) ? Theme.Dim : Theme.T
           }
           if (snapshot != null)
           {
-              UiThread.InvokeAsync(picPreview, () => {
-                  if (_closing) { try { snapshot.Dispose(); } catch { } return; }
-                  try
-                  {
-                      var old = picPreview.Image;
-                      picPreview.Image = snapshot;
-                      old?.Dispose();
-                  }
-                  catch (Exception thumbEx)
-                  {
-                      try { snapshot.Dispose(); } catch { }
-                      Logger.Warn($"预览图刷新失败：{thumbEx.Message}");
-                  }
-             });
-         }
+              SwapPreviewImage(snapshot);
+          }
          else if (!tooFar && _lastPreviewBytes != null && _lastPreviewBytes.Length > 0)
          {
              // 缓存为空时，使用最后一帧预览作为占位。
@@ -763,9 +722,10 @@ private async Task PreviewFrameAsync(
                 }
 
                 string secStr = TrackValueToSeconds(targetMs).ToString("0.###", CultureInfo.InvariantCulture);
+                // 拖动 240 宽低清、停稳 480 宽：和 CutForm 一样调自家 helper，别再内联拼参数。
                 string args = useDragQuality
-                    ? $"-y -ss {secStr} -i \"{videoPath}\" -frames:v 1 -f image2pipe -vcodec png -vf \"scale=240:-2\" -threads 1 -q:v 5 -"
-                    : $"-y -ss {secStr} -i \"{videoPath}\" -frames:v 1 -f image2pipe -vcodec png -vf \"scale=480:-2\" -q:v 3 -";
+                    ? BuildFrameExtractArgs(videoPath, secStr, 240, 5, singleThread: true)
+                    : BuildFrameExtractArgs(videoPath, secStr, 480, 3);
                 MediaProcessResult result = await MediaProcessRunner.RunAsync(
                     ffmpegPath,
                     args,
@@ -867,6 +827,26 @@ private async Task PreviewFrameAsync(
             KillPreviewProcess(process);
         }
 
+        // 两处换图共用：ShowNearestCachedFrame（缓存顶帧）与 ShowPreviewImage（精确帧）。
+        // 占位帧那处日志文案不同（"占位预览刷新失败"），不并进来。
+        private void SwapPreviewImage(Bitmap snapshot)
+        {
+            UiThread.InvokeAsync(picPreview, () => {
+                if (_closing) { try { snapshot.Dispose(); } catch { } return; }
+                try
+                {
+                    var old = picPreview.Image;
+                    picPreview.Image = snapshot;
+                    old?.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    try { snapshot.Dispose(); } catch { }
+                    Logger.Warn($"预览图刷新失败：{ex.Message}");
+                }
+            });
+        }
+
         // placeholder=true 表示这是"拿缓存里最近的旧帧先顶上"的占位图，
         // 它不是这个请求的最终结果：同一个请求号随后还会送来真正生成的那一帧。
         private void ShowPreviewImage(Image image, long requestId, bool placeholder = false)
@@ -894,20 +874,7 @@ private async Task PreviewFrameAsync(
             }
             if (snapshot == null) return;
 
-            UiThread.InvokeAsync(picPreview, () => {
-                if (_closing) { try { snapshot.Dispose(); } catch { } return; }
-                try
-                {
-                    var old = picPreview.Image;
-                    picPreview.Image = snapshot;
-                    old?.Dispose();
-                }
-                catch (Exception showEx)
-                {
-                    try { snapshot.Dispose(); } catch { }
-                    Logger.Warn($"预览图刷新失败：{showEx.Message}");
-                }
-            });
+            SwapPreviewImage(snapshot);
         }
 
         internal static string BuildFrameExtractArgs(string videoPath, string secStr, int scaleWidth, int quality, bool singleThread = false)
@@ -955,16 +922,6 @@ private async Task PreviewFrameAsync(
             return result.StandardOutputBytes;
         }
 
-private string FormatTime(double sec)
-        {
-            if (sec < 0) return "00:00:00.000";
-            int h = (int)(sec / 3600);
-            int m = (int)((sec % 3600) / 60);
-            int s = (int)(sec % 60);
-            int ms = TimeInputControl.MillisecondsFromSeconds(sec);
-            return string.Format("{0:D2}:{1:D2}:{2:D2}.{3:D3}", h, m, s, ms);
-        }
-
 private void UpdateTimeDisplay(double value)
         {
             if (_syncingTime) return;
@@ -973,7 +930,7 @@ private void UpdateTimeDisplay(double value)
             
             txtTime.SetValue(value);
            
-           string durationText = totalSeconds > 0 ? FormatTime(totalSeconds) : "未知";
+           string durationText = totalSeconds > 0 ? TimeInputControl.FormatTime(totalSeconds) : "未知";
            if (lblTotalDuration != null)
                lblTotalDuration.Text = "总时长: " + durationText;
            

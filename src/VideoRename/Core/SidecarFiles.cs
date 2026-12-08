@@ -34,24 +34,35 @@ namespace VideoRename
         /// <summary>找出与视频同目录、同主文件名（忽略大小写）的附属文件。</summary>
         public static List<string> Find(string videoPath)
         {
-            var result = new List<string>();
-            if (string.IsNullOrWhiteSpace(videoPath)) return result;
+            if (string.IsNullOrWhiteSpace(videoPath)) return new List<string>();
             try
             {
                 string dir = Path.GetDirectoryName(videoPath);
-                if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return result;
-                string stem = Path.GetFileNameWithoutExtension(videoPath);
-                foreach (string f in Directory.EnumerateFiles(dir, "*.*", SearchOption.TopDirectoryOnly))
-                {
-                    if (!string.Equals(Path.GetFileNameWithoutExtension(f), stem, StringComparison.OrdinalIgnoreCase))
-                        continue;
-                    if (SIDECAR_EXT.Contains(Path.GetExtension(f).ToLowerInvariant()))
-                        result.Add(f);
-                }
+                if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return new List<string>();
+                return FindIn(Directory.EnumerateFiles(dir, "*.*", SearchOption.TopDirectoryOnly),
+                    Path.GetFileNameWithoutExtension(videoPath));
             }
             catch (Exception ex)
             {
                 Logger.Warn($"附属文件扫描失败：{ex.Message}");
+                return new List<string>();
+            }
+        }
+
+        /// <summary>
+        /// 在已枚举出的目录文件里找同主文件名的附属文件。
+        /// 批量预检用：同一目录只枚举一次，多个视频共用这一份文件清单（Find 每调一次扫一遍目录）。
+        /// </summary>
+        internal static List<string> FindIn(IEnumerable<string> files, string stem)
+        {
+            var result = new List<string>();
+            if (files == null || string.IsNullOrWhiteSpace(stem)) return result;
+            foreach (string f in files)
+            {
+                if (!string.Equals(Path.GetFileNameWithoutExtension(f), stem, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (SIDECAR_EXT.Contains(Path.GetExtension(f).ToLowerInvariant()))
+                    result.Add(f);
             }
             return result;
         }

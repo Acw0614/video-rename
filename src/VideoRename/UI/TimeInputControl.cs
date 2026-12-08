@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Drawing;
+using System.Globalization;
 using System.Windows.Forms;
 
 namespace VideoRename
@@ -89,6 +90,24 @@ namespace VideoRename
             double frac = sec - Math.Floor(sec);
             int ms = (int)Math.Round(frac * 1000.0, MidpointRounding.AwayFromZero);
             return Math.Max(0, Math.Min(999, ms));
+        }
+
+        /// <summary>
+        /// 秒 → "HH:MM:SS.mmm"（与时间输入框同一口径；负数钳到 0）。
+        /// CutForm（段列表/合计）与 FramePickForm（总时长）原来各有一份实现，
+        /// 这里是唯一一份。withMilliseconds=false 时只要 "HH:MM:SS"（总时长标签用）。
+        /// 注意：SetValue 不走这里——输入框小时段位只有 2 位，要单独把小时钳到 99。
+        /// </summary>
+        internal static string FormatTime(double sec, bool withMilliseconds = true)
+        {
+            if (sec < 0) sec = 0;
+            int hours = (int)(sec / 3600);
+            int minutes = (int)((sec % 3600) / 60);
+            int seconds = (int)(sec % 60);
+            if (!withMilliseconds)
+                return string.Format(CultureInfo.InvariantCulture, "{0:D2}:{1:D2}:{2:D2}", hours, minutes, seconds);
+            return string.Format(CultureInfo.InvariantCulture, "{0:D2}:{1:D2}:{2:D2}.{3:D3}",
+                hours, minutes, seconds, MillisecondsFromSeconds(sec));
         }
 
         protected override bool IsInputKey(Keys keyData)

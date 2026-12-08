@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
-using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -11,29 +10,19 @@ namespace VideoRename
 {
     public static class MediaMetadata
     {
+        // 封面流查找复用 JSON 流探针（GetStreamInfos），不再另发一次非 JSON 探针 + 正则解析：
+        // 同一个视频的信息只探一次口径，调用方（缩略图）拿到的仍是"封面流索引，无则 -1"。
         public static int FindCoverStreamIndex(string ffprobe, string file)
         {
-            try
+            var streams = GetStreamInfos(ffprobe, file);
+            if (streams == null) return -1;
+            foreach (var s in streams)
             {
-                string args = string.Format("-v quiet -show_streams -show_entries stream=index:stream_disposition=attached_pic \"{0}\"", file);
-                var result = MediaProcessRunner.Run(ffprobe, args, TimeSpan.FromSeconds(5));
-                if (result.TimedOut || result.Canceled) return -1;
-                foreach (Match blk in Regex.Matches(result.StandardOutput, @"\[STREAM\]([\s\S]*?)\[/STREAM\]"))
+                if (s.AttachedPic == 1)
                 {
-                    string b = blk.Groups[1].Value;
-                    if (!Regex.IsMatch(b, @"attached_pic=1")) continue;
-                    Match im = Regex.Match(b, @"index=(\d+)");
-                    if (im.Success)
-                    {
-                        int index = int.Parse(im.Groups[1].Value);
-                        Debug.WriteLine($"[FindCoverStreamIndex] file={file}, found cover at index={index}");
-                        return index;
-                    }
+                    Debug.WriteLine($"[FindCoverStreamIndex] file={file}, found cover at index={s.Index}");
+                    return s.Index;
                 }
-            }
-            catch
-            {
-                Logger.Warn($"附加封面流查找失败：{Path.GetFileName(file)}");
             }
 
             Debug.WriteLine($"[FindCoverStreamIndex] file={file}, no cover found");
@@ -119,12 +108,6 @@ namespace VideoRename
                     maxArea = area;
                     mainVideoIndex = s.Index;
                 }
-            }
-
-            foreach (var s in streams)
-            {
-                if (s.CodecType == "video" && s.Index != mainVideoIndex)
-                    Debug.WriteLine($"[GetStreamMappingArgs] Excluding old cover stream: index={s.Index}, codec={s.CodecName}, {s.Width}x{s.Height}");
             }
 
             var mapParts = new List<string>();

@@ -4,13 +4,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Globalization;
-using System.IO;
-using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
-using System.Threading.Tasks;
 using System.Windows.Forms;
 using VideoRename;
 
@@ -24,12 +19,8 @@ namespace VideoRename
         private static readonly string APP_VERSION = "v" + (typeof(MainForm).Assembly.GetName().Version?.ToString(2) ?? "?");
 
         // 批量/抽帧运行中标志（由 SetRunButtonState 维护）：处理期间挡下"移除/清空卡片"，
-        // 否则 RemoveCard 里的 KillAllTracked 会把正在跑的 ffmpeg 全部杀掉。
+        // 否则移除卡片里的 KillAllTracked 会把正在跑的 ffmpeg 全部杀掉。
         private volatile bool batchRunning;
-
-        private const int WM_NCLBUTTONDOWN = 161;
-
-        private const int HTCAPTION = 2;
 
         private AppConfig config;
 

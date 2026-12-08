@@ -2,15 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-using Microsoft.Win32;
 using VideoRename;
 
 namespace VideoRename
@@ -140,6 +136,10 @@ namespace VideoRename
         }
 
 
+        // 缩略图并发限流：原来每卡一个裸 Task.Run，导入 50 个视频就是 50+ 个 ffprobe/ffmpeg
+        // 同时跑；限到 4，和批量并行度一致。
+        private static readonly SemaphoreSlim _thumbThrottle = new SemaphoreSlim(4, 4);
+
         private void StartThumb(VideoItem item, CardControl card)
         {
             if (item.isImage)
@@ -163,8 +163,9 @@ namespace VideoRename
             // 缩略图不落盘缓存。旧实现的缓存键是「完整路径 + 文件大小」，而本程序的主要动作
             // 就是改名 —— 名字一变键就变，旧条目永远不可能再命中，只会在 %TEMP% 里一直堆积。
             // 每张卡片本来就只生成一次，直接现抽即可。
-            _ = Task.Run(() =>
+            _ = Task.Run(async () =>
             {
+                await _thumbThrottle.WaitAsync();
                 string tmp = Path.Combine(Path.GetTempPath(), $"vthumb_{Guid.NewGuid():N}.jpg");
                 try
                 {
@@ -212,6 +213,7 @@ namespace VideoRename
                 }
                 finally
                 {
+                    _thumbThrottle.Release();
                     try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
                 }
             });
@@ -257,22 +259,6 @@ namespace VideoRename
             }
         }
 
-
-        public void RemoveCard(CardControl card)
-        {
-            if (batchRunning)
-            {
-                SetStatus("正在处理，暂时不能移除卡片", Theme.Dim);
-                return;
-            }
-            ProcessTracker.KillAllTracked();
-            items.Remove(card.Item);
-            cards.Remove(card);
-            cardsPanel.Controls.Remove(card);
-            LayoutCards();
-            UpdateRunButton();
-            UpdateContextButton();
-        }
 
         // 卡片被点击切换选中后回调：维护选中数、刷新底栏上下文按钮文案。
         internal void ToggleCardSelected(CardControl card, bool selected)
@@ -389,7 +375,9 @@ namespace VideoRename
 
 
         // internal：卡片上手动改名后，附属文件没跟随时由 CardControl 来提示。
-        internal void UpdateStatus(VideoItem v, string msg, Color c)
+        // refreshThumb=true 时同一趟 UI 投递里顺带重抽缩略图：原来成功路径要投递两次
+        // （一次 UpdateStatus、一次单独的 StartThumb），中间还多做一次 RefreshMeta。
+        internal void UpdateStatus(VideoItem v, string msg, Color c, bool refreshThumb = false)
         {
             try
             {
@@ -402,6 +390,7 @@ namespace VideoRename
                         if (card.Item == v)
                         {
                             card.RefreshMeta(); card.Refresh();
+                            if (refreshThumb) StartThumb(v, card);
                         }
                     }
                 });

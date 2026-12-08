@@ -1,11 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -32,9 +30,23 @@ namespace VideoRename
         {
             if (images == null || images.Count == 0) return false;
             var coverSet = new HashSet<string>(images, StringComparer.OrdinalIgnoreCase);
+            // 只读预检：同一目录只枚举一次（原来每视频扫一遍整个目录）。
+            var dirFiles = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
             foreach (VideoItem v in videos)
             {
-                foreach (string sidecar in SidecarFiles.Find(v.path))
+                string dir = Path.GetDirectoryName(v.path);
+                if (string.IsNullOrEmpty(dir)) continue;
+                if (!dirFiles.TryGetValue(dir, out var files))
+                {
+                    files = new List<string>();
+                    try
+                    {
+                        if (Directory.Exists(dir)) files.AddRange(Directory.EnumerateFiles(dir, "*.*", SearchOption.TopDirectoryOnly));
+                    }
+                    catch (Exception ex) { Logger.Warn($"附属文件扫描失败：{ex.Message}"); }
+                    dirFiles[dir] = files;
+                }
+                foreach (string sidecar in SidecarFiles.FindIn(files, Path.GetFileNameWithoutExtension(v.path)))
                 {
                     if (coverSet.Contains(sidecar)) return true;
                 }
@@ -109,32 +121,12 @@ namespace VideoRename
                             // 不说就是"看起来一切正常、书签静默失效"。
                             msg += $"，但附属文件未跟随：{string.Join("、", renameResult.sidecarIssues)}";
                         }
-                        UpdateStatus(v, msg, (renameResult.sidecarIssues != null && renameResult.sidecarIssues.Count > 0) ? Theme.Gold : Theme.Ok);
                         v.path = renameResult.newPath;
                         v.name = Path.GetFileName(renameResult.newPath);
-                        bool withCover = coverMode;
                         SyncSidecarReferences(renameResult.movedSidecars, movedSidecars);
-                        try
-                        {
-                            UiThread.InvokeAsync(this, delegate
-                            {
-                                foreach (CardControl card in cards)
-                                {
-                                    if (card.Item == v)
-                                    {
-                                        card.RefreshMeta();
-                                        if (withCover)
-                                        {
-                                            StartThumb(v, card);
-                                        }
-                                    }
-                                }
-                            });
-                        }
-                        catch (Exception updateEx)
-                        {
-                            Logger.Warn($"卡片状态刷新失败：{updateEx.Message}");
-                        }
+                        // 状态刷新与缩略图重抽同一趟 UI 投递（原来两次，还多做一次 RefreshMeta）。
+                        // 注意顺序：先更新 v.path 再投递，RefreshMeta/StartThumb 读到的才是新路径。
+                        UpdateStatus(v, msg, (renameResult.sidecarIssues != null && renameResult.sidecarIssues.Count > 0) ? Theme.Gold : Theme.Ok, refreshThumb: coverMode);
                     }
                     else
                     {
@@ -168,7 +160,7 @@ namespace VideoRename
         /// 累积表（后续视频的封面路径靠它解析）、默认封面配置、图片卡片。
         /// 漏掉哪一处，哪一处就指向一个已经不存在的文件。
         /// 线程约定：累积表在调用线程同步更新（批量循环的下一轮立刻要用）；
-        /// 其余全部投递到 UI 线程执行，避免与 AddFiles / RemoveCard 并发增删 items 打架。
+        /// 其余全部投递到 UI 线程执行，避免与 AddFiles / 移除卡片 并发增删 items 打架。
         /// </summary>
         /// <param name="moved">本次搬迁的「旧路径→新路径」清单</param>
         /// <param name="accumulated">整轮运行的累积表（封面路径靠它解析）；卡片改名传 null</param>
@@ -180,7 +172,7 @@ namespace VideoRename
             // 并行批量时多线程同时 AddRange/ResolvePath，用同一把锁互斥（仍在调用线程执行，不改约定）。
             lock (_movedSidecarsLock) { accumulated?.AddRange(moved); }
 
-            // 其余状态（items / cards / config）的读写方都在 UI 线程（AddFiles、RemoveCard、
+            // 其余状态（items / cards / config）的读写方都在 UI 线程（AddFiles、移除卡片、
             // ConfigForm），而本方法通常从后台线程调来 —— List 不是线程安全的，
             // 后台遍历 items 会和并发的增删互踩，所以全部投递到 UI 线程做。
             UiThread.InvokeAsync(this, delegate
@@ -265,17 +257,7 @@ namespace VideoRename
                         if (success)
                         {
                             Interlocked.Increment(ref ok);
-                            UpdateStatus(v, "封面已重置", Theme.Ok);
-                            UiThread.InvokeAsync(this, delegate
-                            {
-                                foreach (CardControl card in cards)
-                                {
-                                    if (card.Item == v)
-                                    {
-                                        StartThumb(v, card);
-                                    }
-                                }
-                            });
+                            UpdateStatus(v, "封面已重置", Theme.Ok, refreshThumb: true);
                         }
                         else
                         {
@@ -300,86 +282,39 @@ namespace VideoRename
         }
 
 
-        public void RestoreSingleCover(VideoItem v, CardControl card)
+        // 选帧/剪辑入口共用：取 ffmpeg（缺失弹框）+ 视频时长。OpenFramePicker 原来还多调一次 FindTool。
+        private bool TryGetFfmpegAndDuration(VideoItem v, string featureName, out string ffmpeg, out double totalSeconds)
         {
-            string ffmpeg = Media.FindTool("ffmpeg.exe");
+            ffmpeg = Media.FindTool("ffmpeg.exe");
+            totalSeconds = 0.0;
             if (ffmpeg == null)
             {
-                SetStatus("未找到 ffmpeg.exe，无法删除封面", Theme.Err);
-                return;
+                MessageBox.Show(featureName + "需要 ffmpeg.exe（请放到本程序同目录）", "淮 · Video Rename", MessageBoxButtons.OK, MessageBoxIcon.Asterisk);
+                return false;
             }
-
-            _ = Task.Run(() =>
+            string ffprobe = Media.FindTool("ffprobe.exe");
+            if (ffprobe != null)
             {
-                try
-                {
-                    string ffprobe = Media.FindTool("ffprobe.exe");
-                    int coverIdx = -1;
-                    if (ffprobe != null)
-                    {
-                        coverIdx = Media.FindCoverStreamIndex(ffprobe, v.path);
-                    }
+                double? num = Media.ReadDurationSeconds(ffprobe, v.path);
+                if (num.HasValue) totalSeconds = num.Value;
+            }
+            return true;
+        }
 
-                    if (coverIdx < 0)
-                    {
-                        UpdateStatus(v, "无内嵌封面可恢复", Theme.Dim);
-                        return;
-                    }
-
-                    string tmp = v.path + ".tmp_restore.mp4";
-                    string args = string.Format("-y -i \"{0}\" -map 0 -c copy -disposition:{1} attached_pic \"{2}\"", v.path, coverIdx, tmp);
-                    MediaProcessResult result = MediaProcessRunner.Run(
-                        ffmpeg,
-                        args,
-                        TimeSpan.FromMinutes(30));
-                    if (result.TimedOut || result.Canceled || result.ExitCode != 0)
-                    {
-                        try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
-                        UpdateStatus(v, result.TimedOut ? "恢复超时" : "恢复失败", Theme.Err);
-                        return;
-                    }
-
-                    if (File.Exists(tmp))
-                    {
-                        File.Delete(v.path);
-                        File.Move(tmp, v.path);
-                        UpdateStatus(v, "原始封面已恢复", Theme.Ok);
-                        UiThread.InvokeAsync(this, delegate
-                        {
-                            StartThumb(v, card);
-                        });
-                    }
-                    else
-                    {
-                        UpdateStatus(v, "恢复失败", Theme.Err);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    UpdateStatus(v, "恢复失败: " + ex.Message, Theme.Err);
-                }
-            });
+        // 剪辑/合并输出路径：原名 + 后缀；目标已存在时返回 false，绝不覆盖。
+        private static bool TryBuildOutputPath(string sourcePath, string suffix, out string outPath)
+        {
+            string dir = Path.GetDirectoryName(sourcePath);
+            if (string.IsNullOrEmpty(dir)) dir = ".";
+            string ext = Path.GetExtension(sourcePath);
+            outPath = Path.Combine(dir, Path.GetFileNameWithoutExtension(sourcePath) + suffix + ext);
+            return !File.Exists(outPath);
         }
 
 
         public void OpenFramePicker(VideoItem v)
         {
-            if (Media.FindTool("ffmpeg.exe") == null)
-            {
-                MessageBox.Show("选帧封面需要 ffmpeg.exe（请放到本程序同目录）", "淮 · Video Rename", MessageBoxButtons.OK, MessageBoxIcon.Asterisk);
-                return;
-            }
-            string text = Media.FindTool("ffprobe.exe");
-            double totalSeconds = 0.0;
-            if (text != null)
-            {
-                double? num = Media.ReadDurationSeconds(text, v.path);
-                if (num.HasValue)
-                {
-                    totalSeconds = num.Value;
-                }
-            }
-            string ffmpeg = Media.FindTool("ffmpeg.exe");
+            if (!TryGetFfmpegAndDuration(v, "选帧封面", out string ffmpeg, out double totalSeconds)) return;
             using FramePickForm framePickForm = new FramePickForm(v.name, totalSeconds, v.path, ffmpeg);
             if (framePickForm.ShowDialog(this) != DialogResult.OK)
             {
@@ -434,27 +369,10 @@ namespace VideoRename
                     }
                     if (flag)
                     {
-                        UpdateStatus(v, "帧封面已更新", Theme.Ok);
+                        UpdateStatus(v, "帧封面已更新", Theme.Ok, refreshThumb: true);
                         SetRunButtonState(running: false);
                         SetStatus("帧封面已更新", Theme.Ok);
-                        try
-                        {
-                            UiThread.InvokeAsync(this, delegate
-                            {
-                                foreach (CardControl card in cards)
-                                {
-                                    if (card.Item == v)
-                                    {
-                                        StartThumb(v, card);
-                                    }
-                                }
-                            });
-                            return;
-                        }
-                        catch
-                        {
-                            return;
-                        }
+                        return;
                     }
                     SetRunButtonState(running: false);
                     SetStatus("帧封面写入失败: " + Media.LastError, Theme.Err);
@@ -466,34 +384,15 @@ namespace VideoRename
         // 无损剪辑：多段另存为「原名_trimmed.ext」，书签随内容平移后写到产物旁。
         public void OpenCut(VideoItem v)
         {
-            string ffmpeg = Media.FindTool("ffmpeg.exe");
-            if (ffmpeg == null)
-            {
-                MessageBox.Show("无损剪辑需要 ffmpeg.exe（请放到本程序同目录）", "淮 · Video Rename", MessageBoxButtons.OK, MessageBoxIcon.Asterisk);
-                return;
-            }
-            string ffprobe = Media.FindTool("ffprobe.exe");
-            double totalSeconds = 0.0;
-            if (ffprobe != null)
-            {
-                double? num = Media.ReadDurationSeconds(ffprobe, v.path);
-                if (num.HasValue)
-                {
-                    totalSeconds = num.Value;
-                }
-            }
+            if (!TryGetFfmpegAndDuration(v, "无损剪辑", out string ffmpeg, out double totalSeconds)) return;
             // 诊断用：总时长标签曾被裁成裸「总时长」，先确认传进去的 totalSeconds 到底是多少。
-            Logger.Info($"剪辑打开：{Path.GetFileName(v.path)} 总时长={totalSeconds:F3}s ffprobe={(ffprobe == null ? "未找到" : "已找到")}");
+            Logger.Info($"剪辑打开：{Path.GetFileName(v.path)} 总时长={totalSeconds:F3}s");
             using CutForm cutForm = new CutForm(v.path, totalSeconds, ffmpeg);
             if (cutForm.ShowDialog(this) != DialogResult.OK)
             {
                 return;
             }
-            string dir = Path.GetDirectoryName(v.path);
-            if (string.IsNullOrEmpty(dir)) { dir = "."; }
-            string ext = Path.GetExtension(v.path);
-            string outPath = Path.Combine(dir, Path.GetFileNameWithoutExtension(v.path) + "_trimmed" + ext);
-            if (File.Exists(outPath))
+            if (!TryBuildOutputPath(v.path, "_trimmed", out string outPath))
             {
                 SetStatus("剪辑输出已存在，未覆盖：" + Path.GetFileName(outPath), Theme.Err);
                 return;
@@ -588,11 +487,7 @@ namespace VideoRename
                 SetStatus("合并至少需要两个视频", Theme.Err);
                 return;
             }
-            string dir = Path.GetDirectoryName(target.path);
-            if (string.IsNullOrEmpty(dir)) { dir = "."; }
-            string ext = Path.GetExtension(target.path);
-            string outPath = Path.Combine(dir, Path.GetFileNameWithoutExtension(target.path) + "_merged" + ext);
-            if (File.Exists(outPath))
+            if (!TryBuildOutputPath(target.path, "_merged", out string outPath))
             {
                 SetStatus("合并输出已存在，未覆盖：" + Path.GetFileName(outPath), Theme.Err);
                 return;
@@ -638,21 +533,27 @@ namespace VideoRename
             try
             {
                 string ffprobe = Media.FindTool("ffprobe.exe");
+                // 先只找书签：没有任何视频带书签时直接返回——不用给每个视频发一次时长探针
+                // （累计偏移只有在有书签要平移时才需要；原来无书签也要白探 N 次）。
+                var bookmarked = new Dictionary<string, List<Bookmark.Entry>>();
+                foreach (string vp in videos)
+                {
+                    string pbf = Bookmark.FindForVideo(vp);
+                    if (pbf == null) continue;
+                    List<Bookmark.Entry> entries = Bookmark.Read(pbf);
+                    if (entries != null && entries.Count > 0) bookmarked[vp] = entries;
+                }
+                if (bookmarked.Count == 0) return;
                 List<Bookmark.Entry> kept = new List<Bookmark.Entry>();
                 double cumulative = 0.0;
                 foreach (string vp in videos)
                 {
-                    string pbf = Bookmark.FindForVideo(vp);
-                    if (pbf != null)
+                    if (bookmarked.TryGetValue(vp, out var entries))
                     {
-                        List<Bookmark.Entry> entries = Bookmark.Read(pbf);
-                        if (entries != null)
+                        foreach (Bookmark.Entry e in entries)
                         {
-                            foreach (Bookmark.Entry e in entries)
-                            {
-                                Bookmark.Entry s = Bookmark.ShiftForMerge(e, cumulative);
-                                if (s != null) { kept.Add(s); }
-                            }
+                            Bookmark.Entry s = Bookmark.ShiftForMerge(e, cumulative);
+                            if (s != null) { kept.Add(s); }
                         }
                     }
                     if (ffprobe != null)

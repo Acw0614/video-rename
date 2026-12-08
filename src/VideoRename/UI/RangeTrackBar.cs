@@ -24,7 +24,6 @@ namespace VideoRename
         private const int ThumbHeight = 20;   // 滑块高度
         private const int TrackHeight = 4;    // 轨道粗细
 
-        private int minimum;
         private int maximum = 1;
         private int startValue;
         private int endValue;
@@ -35,25 +34,10 @@ namespace VideoRename
         private bool overlapPending;
         private int downX;
 
-        /// <summary>当前正在拖动的滑块（没有拖动时为 None）。</summary>
-        public Thumb DragHandle => dragHandle;
-
         /// <summary>最后动过的滑块：预览跟它走（拖起点看起点那帧，拖终点看终点那帧）。</summary>
         public Thumb ActiveHandle => activeHandle;
 
         public bool IsDragging => dragHandle != Thumb.None;
-
-        public int Minimum
-        {
-            get => minimum;
-            set
-            {
-                minimum = value;
-                if (startValue < minimum) StartValue = minimum;
-                if (endValue < minimum) EndValue = minimum;
-                Invalidate();
-            }
-        }
 
         public int Maximum
         {
@@ -85,9 +69,6 @@ namespace VideoRename
         /// <summary>终点（秒），供 CutForm 读数。</summary>
         public double EndSeconds => endValue / 1000.0;
 
-        /// <summary>当前预览该看的时间（秒）：最后动过的那个滑块。</summary>
-        public double ActiveSeconds => (activeHandle == Thumb.End ? endValue : startValue) / 1000.0;
-
         public event EventHandler StartValueChanged;
         public event EventHandler EndValueChanged;
         /// <summary>拖动结束（松开鼠标）：游标已定住，可以生成精确帧。</summary>
@@ -104,7 +85,7 @@ namespace VideoRename
 
         private void SetStart(int value)
         {
-            int v = Math.Max(minimum, Math.Min(value, endValue));
+            int v = Math.Max(0, Math.Min(value, endValue));
             if (v == startValue) return;
             startValue = v;
             activeHandle = Thumb.Start;
@@ -127,7 +108,7 @@ namespace VideoRename
         private int ValueToX(int value)
         {
             int w = Math.Max(1, Width - PadX * 2);
-            double ratio = maximum <= minimum ? 0 : (double)(value - minimum) / (maximum - minimum);
+            double ratio = maximum <= 0 ? 0 : (double)value / maximum;
             return PadX + (int)Math.Round(ratio * w);
         }
 
@@ -135,7 +116,7 @@ namespace VideoRename
         {
             int w = Math.Max(1, Width - PadX * 2);
             double ratio = Math.Max(0.0, Math.Min(1.0, (double)(x - PadX) / w));
-            return minimum + (int)Math.Round(ratio * (maximum - minimum));
+            return (int)Math.Round(ratio * maximum);
         }
 
         // ---------------- 绘制 ----------------

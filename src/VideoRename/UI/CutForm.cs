@@ -203,7 +203,7 @@ namespace VideoRename
             // AutoSize：标签宽度跟着文字走，配第 4 列的 AutoSize，文字再长也不会被裁。
             Label lblTotal = new Label
             {
-                Text = totalSeconds > 0 ? "总时长 " + FormatTimeShort(totalSeconds) : "总时长 未知",
+                Text = totalSeconds > 0 ? "总时长 " + TimeInputControl.FormatTime(totalSeconds, withMilliseconds: false) : "总时长 未知",
                 AutoSize = true,
                 Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Bottom,
                 TextAlign = ContentAlignment.MiddleLeft,
@@ -338,13 +338,6 @@ namespace VideoRename
             lblInfo.ForeColor = Theme.Dim;
         }
 
-        /// <summary>当前预览该看的时间（秒）：最后动过的那个滑块。</summary>
-        private double PreviewSeconds()
-        {
-            if (rangeTrack == null) return 0;
-            return rangeTrack.ActiveSeconds;
-        }
-
         /// <summary>当前预览目标（毫秒），供预览管线取缓存/生成。</summary>
         private int PreviewTargetMs()
         {
@@ -379,8 +372,7 @@ namespace VideoRename
             segments.Add(new Segment(s, e));
             segments = TrimService.NormalizeSegments(segments);
             RefreshSegments();
-            lblInfo.Text = "共 " + segments.Count + " 段，合计 " + FormatTime(segments.Sum(x => x.Duration));
-            lblInfo.ForeColor = Theme.Dim;
+            UpdateSegmentSummary();
             // 加完一段，滑尺自动移到这段之后（起点=刚加的段的终点），下一段接着往后加——
             // 不然滑尺还停在原地，第二段一加就和第一段重叠。
             // 刚加的段已经到视频末尾了，就回到全片范围，方便再挑前面的段。
@@ -407,7 +399,12 @@ namespace VideoRename
             }
             segments.RemoveAt(idx);
             RefreshSegments();
-            lblInfo.Text = "共 " + segments.Count + " 段，合计 " + FormatTime(segments.Sum(x => x.Duration));
+            UpdateSegmentSummary();
+        }
+
+        private void UpdateSegmentSummary()
+        {
+            lblInfo.Text = "共 " + segments.Count + " 段，合计 " + TimeInputControl.FormatTime(segments.Sum(x => x.Duration));
             lblInfo.ForeColor = Theme.Dim;
         }
 
@@ -417,7 +414,7 @@ namespace VideoRename
             for (int i = 0; i < segments.Count; i++)
             {
                 Segment g = segments[i];
-                segList.Items.Add(CircledNumber(i + 1) + " " + FormatTime(g.Start) + " → " + FormatTime(g.End) + "（" + g.Duration.ToString("0.###", CultureInfo.InvariantCulture) + "s）");
+                segList.Items.Add(CircledNumber(i + 1) + " " + TimeInputControl.FormatTime(g.Start) + " → " + TimeInputControl.FormatTime(g.End) + "（" + g.Duration.ToString("0.###", CultureInfo.InvariantCulture) + "s）");
             }
         }
 
@@ -475,10 +472,6 @@ namespace VideoRename
                 BackColor = Theme.Panel,
                 ForeColor = Theme.Text
             };
-            foreach (string v in mergeVideos)
-            {
-                mergeList.Items.Add(Path.GetFileName(v));
-            }
             listArea.Controls.Add(mergeList, 0, 0);
             listArea.SetRowSpan(mergeList, 2);
             Button btnRemoveItem = NewBtn("删除选中", Theme.Text);
@@ -501,6 +494,9 @@ namespace VideoRename
                 TextAlign = ContentAlignment.MiddleLeft
             };
             table.Controls.Add(lblInfo, 0, 2);
+
+            // 列表初次填充走 RefreshMergeList（和"删除选中"同一条路），顺带把汇总提示也写上。
+            RefreshMergeList();
 
             TableLayoutPanel btnRow = NewBtnRow("合并并另存", "取消", () =>
             {
@@ -776,6 +772,13 @@ namespace VideoRename
             }
             if (snapshot == null) return;
             lastNearestShowTicks = nowTicks;
+            SwapPreviewImage(snapshot);
+        }
+
+        // 两处换图共用：ShowNearestCachedFrame（拖动顶帧）与 ShowPreviewImage（精确帧）
+        // 原来是两份逐行相同的 UiThread 回调，抽出来只改一处。
+        private void SwapPreviewImage(Bitmap snapshot)
+        {
             UiThread.InvokeAsync(picPreview, () =>
             {
                 if (previewClosing) { try { snapshot.Dispose(); } catch { } return; }
@@ -810,21 +813,7 @@ namespace VideoRename
                 catch (Exception ex) { Logger.Warn($"预览图复制失败：{ex.Message}"); }
             }
             if (snapshot == null) return;
-            UiThread.InvokeAsync(picPreview, () =>
-            {
-                if (previewClosing) { try { snapshot.Dispose(); } catch { } return; }
-                try
-                {
-                    var old = picPreview.Image;
-                    picPreview.Image = snapshot;
-                    old?.Dispose();
-                }
-                catch (Exception ex)
-                {
-                    try { snapshot.Dispose(); } catch { }
-                    Logger.Warn($"预览图刷新失败：{ex.Message}");
-                }
-            });
+            SwapPreviewImage(snapshot);
         }
 
         private void StopPreview()
@@ -859,21 +848,6 @@ namespace VideoRename
             try { picPreview?.Image?.Dispose(); } catch { }
             if (picPreview != null) picPreview.Image = null;
             try { previewCts?.Dispose(); } catch { }
-        }
-
-        private static string FormatTime(double sec)
-        {
-            TimeSpan t = TimeSpan.FromSeconds(sec);
-            return string.Format(CultureInfo.InvariantCulture, "{0:D2}:{1:D2}:{2:D2}.{3:D3}",
-                (int)t.TotalHours, t.Minutes, t.Seconds, t.Milliseconds);
-        }
-
-        // 总时长只显示到秒（不要毫秒）：省 4 个字符，放得下，不会被裁。
-        private static string FormatTimeShort(double sec)
-        {
-            TimeSpan t = TimeSpan.FromSeconds(sec);
-            return string.Format(CultureInfo.InvariantCulture, "{0:D2}:{1:D2}:{2:D2}",
-                (int)t.TotalHours, t.Minutes, t.Seconds);
         }
 
         /// <summary>序号转带圈数字：1→① … 20→⑳；超过 20 用 "(21)" 兜底。</summary>
