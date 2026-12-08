@@ -42,15 +42,11 @@ namespace VideoRename
             int right = Width - PadX;
             int x = ValueToX(Value);
 
-            // 轨道
+            // 轨道（素色，不画已走过的蓝条：原生 TrackBar 本来就没有进度高亮，
+            // 只换游标形状，不动轨道外观）。
             using (var trackBrush = new SolidBrush(Theme.Border))
             {
                 g.FillRectangle(trackBrush, left, cy - TrackHeight / 2, right - left, TrackHeight);
-            }
-            // 已走过的部分（起点→游标）高亮，像播放进度。
-            using (var rangeBrush = new SolidBrush(Theme.Accent))
-            {
-                g.FillRectangle(rangeBrush, left, cy - TrackHeight / 2 - 1, Math.Max(0, x - left), TrackHeight + 2);
             }
             // 刻度：按 TickFrequency 间隔画在轨道下方（与原生 TickStyle.BottomRight 一致）。
             if (TickFrequency > 0)

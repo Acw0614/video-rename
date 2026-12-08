@@ -160,10 +160,19 @@ namespace VideoRename
             {
                 g.FillRectangle(trackBrush, left, cy - TrackHeight / 2, right - left, TrackHeight);
             }
-            // 已选区间高亮
+            // 高亮的是“保留”的部分：正常是滑尺区间 [起点, 终点]；
+            // 反选时该区间是要排除的，保留的是它外面的两段，颜色就画在外面两段上。
             using (var rangeBrush = new SolidBrush(Theme.Accent))
             {
-                g.FillRectangle(rangeBrush, startX, cy - TrackHeight / 2 - 1, Math.Max(0, endX - startX), TrackHeight + 2);
+                if (inverted)
+                {
+                    g.FillRectangle(rangeBrush, left, cy - TrackHeight / 2 - 1, Math.Max(0, startX - left), TrackHeight + 2);
+                    g.FillRectangle(rangeBrush, endX, cy - TrackHeight / 2 - 1, Math.Max(0, right - endX), TrackHeight + 2);
+                }
+                else
+                {
+                    g.FillRectangle(rangeBrush, startX, cy - TrackHeight / 2 - 1, Math.Max(0, endX - startX), TrackHeight + 2);
+                }
             }
             // 刻度（每 10% 一小格）
             using (var tickPen = new Pen(Theme.Border))

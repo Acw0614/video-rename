@@ -430,7 +430,7 @@ namespace VideoRename
             rangeTrack.SetActiveHandle(RangeTrackBar.Thumb.Start);
         }
 
-        /// <summary>反选开关：切换反选状态，游标方向镜像，按钮换底色 + “✓”明示开着。</summary>
+        /// <summary>反选开关：切换反选状态，游标方向镜像，按钮换底色明示开着。</summary>
         private void ToggleInvert()
         {
             inverted = !inverted;
@@ -446,7 +446,7 @@ namespace VideoRename
             if (btnInvert == null) return;
             if (inverted)
             {
-                btnInvert.Text = "反选 ✓";
+                btnInvert.Text = "反选";
                 btnInvert.BackColor = Theme.Accent;
                 btnInvert.ForeColor = Color.White;
                 btnInvert.FlatAppearance.BorderColor = Theme.Accent;
