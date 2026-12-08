@@ -286,10 +286,10 @@ namespace VideoRename
                 int buttonWidth = 120;
                 btnFrame.Size = new Size(buttonWidth, btnH);
                 btnTrim.Size = new Size(buttonWidth, btnH);
-                // 竖排：剪辑在上、选帧封面在下；图片卡片两个按钮都不显示
-                btnTrim.Location = new Point(w - rightMargin - buttonWidth, 16);
-                int frameTop = Item.isImage ? 16 : btnTrim.Bottom + gap;
-                btnFrame.Location = new Point(w - rightMargin - buttonWidth, frameTop);
+                // 竖排：选帧封面在上、剪辑在下（用户用习惯了）；图片卡片两个按钮都不显示
+                btnFrame.Location = new Point(w - rightMargin - buttonWidth, 16);
+                int trimTop = Item.isImage ? 16 : btnFrame.Bottom + gap;
+                btnTrim.Location = new Point(w - rightMargin - buttonWidth, trimTop);
                 int btnW = buttonWidth;
                 int labelW = Math.Max(80, w - 152 - btnW - 24);
                 if (lblName != null) lblName.Width = labelW;

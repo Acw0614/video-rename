@@ -8,6 +8,7 @@ namespace VideoRename
     /// 双游标滑尺：两个滑块分别控制起点和终点（无损剪辑 CutForm 用）。
     /// 标准 TrackBar 只有一个滑块，满足不了"滑尺上两个游标，一个管起点一个管终点"，
     /// 所以这里自己画：轨道 + 高亮区间 + 起点滑块（蓝）+ 终点滑块（金）。
+    /// 游标是三角形，锐角指向被选中区间：正常起点朝右、终点朝左；反选时镜像。
     /// 约束：起点 ≤ 终点；拖动哪个滑块，预览就跟哪个滑块走。
     /// </summary>
     public class RangeTrackBar : Control
@@ -29,6 +30,21 @@ namespace VideoRename
         private int endValue;
         private Thumb dragHandle = Thumb.None;
         private Thumb activeHandle = Thumb.Start;
+        // 反选状态：游标方向镜像。正常起点尖角朝右、终点尖角朝左（都指向被选区间）；
+        // 反选时起点朝左、终点朝右（被选区间在两侧，尖角指向保留部分）。
+        private bool inverted;
+
+        /// <summary>反选状态（CutForm 的“反选”按钮切换）：游标方向镜像，并重绘。</summary>
+        public bool Inverted
+        {
+            get => inverted;
+            set
+            {
+                if (inverted == value) return;
+                inverted = value;
+                Invalidate();
+            }
+        }
         // 两个滑块命中区重叠时（刚打开都在 0 点、或段很短），先不定抓哪个，
         // 等拖动方向出来再定：往右拖抓终点、往左拖抓起点。downX 是按下时的 X。
         private bool overlapPending;
@@ -37,7 +53,7 @@ namespace VideoRename
         /// <summary>最后动过的滑块：预览跟它走（拖起点看起点那帧，拖终点看终点那帧）。</summary>
         public Thumb ActiveHandle => activeHandle;
 
-        /// <summary>供 CutForm 在“添加为一段”后把活动滑块指回起点：下一次键盘微调/预览跟起点走。</summary>
+        /// <summary>供 CutForm 在“添加”后把活动滑块指回起点：下一次键盘微调/预览跟起点走。</summary>
         public void SetActiveHandle(Thumb thumb)
         {
             if (thumb == Thumb.None) return;
@@ -159,21 +175,41 @@ namespace VideoRename
                 }
             }
 
-            // 滑块：起点蓝、终点金。重叠时先画起点、后画终点（终点在上层，两个都能看到边）。
-            DrawThumb(g, startX, cy, Theme.Accent);
-            DrawThumb(g, endX, cy, Theme.Gold);
+            // 滑块：三角形，锐角指向被选中区间。正常：起点（蓝）朝右、终点（金）朝左；
+            // 反选时镜像：起点朝左、终点朝右。重叠时先画起点、后画终点（终点在上层）。
+            DrawThumb(g, startX, cy, Theme.Accent, pointRight: !inverted);
+            DrawThumb(g, endX, cy, Theme.Gold, pointRight: inverted);
         }
 
-        private void DrawThumb(Graphics g, int x, int cy, Color color)
+        private void DrawThumb(Graphics g, int x, int cy, Color color, bool pointRight)
         {
-            Rectangle r = new Rectangle(x - ThumbHalf, cy - ThumbHeight / 2, ThumbHalf * 2, ThumbHeight);
+            // 三角形游标：半宽 7、高 20，与原来矩形游标同尺寸；锐角指向被选中区间。
+            Point[] pts;
+            if (pointRight)
+            {
+                pts = new[]
+                {
+                    new Point(x + ThumbHalf, cy),
+                    new Point(x - ThumbHalf, cy - ThumbHeight / 2),
+                    new Point(x - ThumbHalf, cy + ThumbHeight / 2)
+                };
+            }
+            else
+            {
+                pts = new[]
+                {
+                    new Point(x - ThumbHalf, cy),
+                    new Point(x + ThumbHalf, cy - ThumbHeight / 2),
+                    new Point(x + ThumbHalf, cy + ThumbHeight / 2)
+                };
+            }
             using (var brush = new SolidBrush(color))
             {
-                g.FillRectangle(brush, r);
+                g.FillPolygon(brush, pts);
             }
             using (var pen = new Pen(Color.White, 1))
             {
-                g.DrawRectangle(pen, r);
+                g.DrawPolygon(pen, pts);
             }
         }
 

@@ -147,7 +147,9 @@ namespace VideoRename
             mainLayout.Controls.Add(titleRowPanel, 0, 0);
 
             // Row 1: TrackBar (full width) - millisecond precision
-            trackBar = new TrackBar 
+            // 游标换成三角形（TriangleTrackBar，仍是 TrackBar 子类）：尖角朝下当播放头。
+            // 拖动/键盘/Scroll/ValueChanged 全走原生 TrackBar，只换了画法。
+            trackBar = new TriangleTrackBar 
             { 
                 Dock = DockStyle.Fill,
                 Minimum = 0, 

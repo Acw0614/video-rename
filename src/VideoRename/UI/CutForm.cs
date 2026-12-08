@@ -14,7 +14,7 @@ namespace VideoRename
     // 无损剪辑窗体，两种模式：
     //   1) 单视频多段：卡片点「剪辑」进入。双游标滑尺（蓝=起点，金=终点）直接定起止，
     //      时间框精确输入（和滑尺双向同步），下方帧预览跟最后动过的滑块走，
-    //      「添加为一段」累积多段（自动排序、相接合并），确定后由 MainForm 执行多段无损剪切+concat。
+    //      「添加」累积多段（自动排序、相接合并），确定后由 MainForm 执行多段无损剪切+concat。
     //   2) 多视频合并：把任意多张卡片拖到未选中的卡片上释放进入。列出全部视频、可逐项删，
     //      确定后整段拼接（目标卡名_merged.ext）。
     // 窗体只负责收集数据与校验，真正的 ffmpeg 执行在 MainForm（后台任务 + 状态提示）。
@@ -55,6 +55,8 @@ namespace VideoRename
         private Label lblTitle;
         private Label lblInfo;
         private Button btnOk;
+        private Button btnInvert;
+        private bool inverted;
         private bool syncing;
         private List<Segment> segments = new List<Segment>();
         private readonly List<Button> btns = new List<Button>();
@@ -94,7 +96,7 @@ namespace VideoRename
             Font = new Font("Microsoft YaHei UI", 9f);
             // 注意：这里必须用 ClientSize 而不能用 Size。Size 含标题栏和边框，
             // 客户区实际会比 720 矮一截，段列表那一行的 Percent 行被挤小，
-            // 最下面的"剪辑并另存"（蓝色按钮）就会被裁掉只剩一条边。
+            // 最下面的"另存"（蓝色按钮）就会被裁掉只剩一条边。
             // 高度 696：再把底部那块空白垫片（约 44px）也去掉，窗口上下收紧。
             ClientSize = new Size(680, 696);
             MaximizeBox = false;
@@ -117,8 +119,16 @@ namespace VideoRename
             table.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // 4 段列表
             table.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));   // 5 汇总
             // 底部按钮行删掉：取消不要了（右上角 × 就是取消），
-            // "剪辑并另存"挪到段列表右侧按钮列最下面，腾出的高度都给预览图。
+            // "另存"挪到段列表右侧按钮列最下面，腾出的高度都给预览图。
 
+            // 标题行：左侧标题 + 右侧“反选”按钮（位于滑尺轨道右端上方）。
+            TableLayoutPanel titleRow = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 2
+            };
+            titleRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            titleRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 80));
             lblTitle = new Label
             {
                 Text = "无损剪辑：" + fileName,
@@ -127,7 +137,25 @@ namespace VideoRename
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleLeft
             };
-            table.Controls.Add(lblTitle, 0, 0);
+            titleRow.Controls.Add(lblTitle, 0, 0);
+            // 反选开关：正常下滑尺区间是要保留的段；反选时该区间是要排除的部分，
+            // 点“添加”加的是补集。激活时蓝底白字 + “✓”，一眼能看出开着。
+            btnInvert = new Button
+            {
+                Text = "反选",
+                Size = new Size(76, 30),
+                Anchor = AnchorStyles.Right,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Theme.Panel,
+                ForeColor = Theme.Text,
+                Font = new Font("Microsoft YaHei UI", 9f),
+                Cursor = Cursors.Hand
+            };
+            btnInvert.FlatAppearance.BorderSize = 1;
+            btnInvert.FlatAppearance.BorderColor = Theme.Border;
+            btnInvert.Click += delegate { ToggleInvert(); };
+            titleRow.Controls.Add(btnInvert, 1, 0);
+            table.Controls.Add(titleRow, 0, 0);
 
             // 双游标滑尺：蓝滑块=起点，金滑块=终点。滑尺本身就是起止控制器，
             // 所以"设为起点/设为终点"两个按钮和"游标：..."那行都可以删掉。
@@ -231,21 +259,22 @@ namespace VideoRename
             timeRow.Controls.Add(lblTotal, 4, 0);
             table.Controls.Add(timeRow, 0, 2);
 
-            // 段列表 + 右侧按钮列（"添加为一段/删除选中段/剪辑并另存"，从上到下排）。
+            // 段列表 + 右侧按钮列（"添加/删除/另存"，从上到下排）。
             TableLayoutPanel segArea = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 2
             };
             segArea.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            segArea.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
+            // 按钮列 110：三个按钮都是 2 字文案，不用 150 那么宽，省下的宽度给段列表。
+            segArea.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110));
             // 右侧按钮列必须显式定行高：不给定行样式时 TableLayoutPanel 自动分行，
             // 按钮会被挤到奇怪的位置（有的被裁、有的掉到列表下方）。
             segArea.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
             segArea.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
             segArea.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
             // 最后一行占满剩余高度当垫片：否则多余高度会被塞进最后一行，
-            // “剪辑并另存”按钮会被拉得很高，段列表也只有一行高。
+            // “另存”按钮会被拉得很高，段列表也只有一行高。
             segArea.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             segList = new ListBox
             {
@@ -258,13 +287,13 @@ namespace VideoRename
             // 段列表纵跨全部 4 行（含垫片行），占满整个左侧高度；按钮只占上面 3 行。
             segArea.SetRowSpan(segList, 4);
 
-            Button btnAddSeg = NewBtn("添加为一段", Theme.Gold);
+            Button btnAddSeg = NewBtn("添加", Theme.Gold);
             btnAddSeg.Click += delegate { AddSegment(); };
-            Button btnRemoveSeg = NewBtn("删除选中段", Theme.Text);
+            Button btnRemoveSeg = NewBtn("删除", Theme.Text);
             btnRemoveSeg.Click += delegate { RemoveSelectedSegment(); };
-            // 剪辑并另存：从底部按钮行挪到这里（取消不要了，右上角 × 就是取消）。
+            // 另存：从底部按钮行挪到这里（取消不要了，右上角 × 就是取消）。
             // btnOk 交给它，ApplyTheme 会一直让它保持 Accent 蓝。
-            Button btnSave = NewBtn("剪辑并另存", Color.White);
+            Button btnSave = NewBtn("另存", Color.White);
             btnSave.BackColor = Theme.Accent;
             btnSave.Click += delegate
             {
@@ -334,7 +363,7 @@ namespace VideoRename
             previewCts = new CancellationTokenSource();
 
             RefreshSegments();
-            lblInfo.Text = "共 0 段。拖滑块定起点/终点，或直接输时间，再点「添加为一段」。";
+            lblInfo.Text = "共 0 段。拖滑块定起点/终点，或直接输时间，再点「添加」。";
             lblInfo.ForeColor = Theme.Dim;
         }
 
@@ -357,19 +386,40 @@ namespace VideoRename
                 lblInfo.ForeColor = Theme.Err;
                 return;
             }
-            // 新段如果和已有的段真正重叠，直接拒绝——之前是悄悄合并成一段，
-            // 列表里还是一段，看着就像"第二段覆盖了第一段"。
-            for (int i = 0; i < segments.Count; i++)
+            List<Segment> toAdd = new List<Segment>();
+            if (inverted)
             {
-                Segment g = segments[i];
-                if (s < g.End && e > g.Start)
+                // 反选：区间 [s, e] 是要排除的部分，添加的是它的补集（最多两段）。
+                // 补集为空（区间已盖满全片）时不加段，给提示。
+                if (s > 0) toAdd.Add(new Segment(0, s));
+                if (e < totalSeconds) toAdd.Add(new Segment(e, totalSeconds));
+                if (toAdd.Count == 0)
                 {
-                    lblInfo.Text = "这段与已添加的第 " + CircledNumber(i + 1) + " 段重叠，请调整起点/终点";
+                    lblInfo.Text = "反选后没有可添加的片段";
                     lblInfo.ForeColor = Theme.Err;
                     return;
                 }
             }
-            segments.Add(new Segment(s, e));
+            else
+            {
+                toAdd.Add(new Segment(s, e));
+            }
+            // 新段如果和已有的段真正重叠，直接拒绝——之前是悄悄合并成一段，
+            // 列表里还是一段，看着就像"第二段覆盖了第一段"。补集段同样走这条校验。
+            foreach (Segment cand in toAdd)
+            {
+                for (int i = 0; i < segments.Count; i++)
+                {
+                    Segment g = segments[i];
+                    if (cand.Start < g.End && cand.End > g.Start)
+                    {
+                        lblInfo.Text = "这段与已添加的第 " + CircledNumber(i + 1) + " 段重叠，请调整起点/终点";
+                        lblInfo.ForeColor = Theme.Err;
+                        return;
+                    }
+                }
+            }
+            segments.AddRange(toAdd);
             segments = TrimService.NormalizeSegments(segments);
             RefreshSegments();
             UpdateSegmentSummary();
@@ -378,6 +428,36 @@ namespace VideoRename
             // 下一段要另起时自己拖滑块；忘了拖就点添加会报重叠提示。
             // 活动滑块指回起点：接下来键盘微调/预览都跟起点走。
             rangeTrack.SetActiveHandle(RangeTrackBar.Thumb.Start);
+        }
+
+        /// <summary>反选开关：切换反选状态，游标方向镜像，按钮换底色 + “✓”明示开着。</summary>
+        private void ToggleInvert()
+        {
+            inverted = !inverted;
+            if (rangeTrack != null)
+            {
+                rangeTrack.Inverted = inverted;
+            }
+            UpdateInvertButton();
+        }
+
+        private void UpdateInvertButton()
+        {
+            if (btnInvert == null) return;
+            if (inverted)
+            {
+                btnInvert.Text = "反选 ✓";
+                btnInvert.BackColor = Theme.Accent;
+                btnInvert.ForeColor = Color.White;
+                btnInvert.FlatAppearance.BorderColor = Theme.Accent;
+            }
+            else
+            {
+                btnInvert.Text = "反选";
+                btnInvert.BackColor = Theme.Panel;
+                btnInvert.ForeColor = Theme.Text;
+                btnInvert.FlatAppearance.BorderColor = Theme.Border;
+            }
         }
 
         private void RemoveSelectedSegment()
@@ -530,7 +610,7 @@ namespace VideoRename
                 Font = new Font("Microsoft YaHei UI", 9f),
                 Cursor = Cursors.Hand,
                 // 填满所在单元格：不定 Dock 时按钮只有默认 75px 宽，
-                // “添加为一段”这类 5 字文本会被裁掉，位置也跟着乱。
+                // 文本会被裁掉，位置也跟着乱。
                 Dock = DockStyle.Fill
             };
             b.FlatAppearance.BorderSize = 1;
