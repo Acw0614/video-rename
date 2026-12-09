@@ -558,7 +558,38 @@ namespace VideoRename
                 Dock = DockStyle.Fill,
                 IntegralHeight = false,
                 BackColor = Theme.Panel,
-                ForeColor = Theme.Text
+                ForeColor = Theme.Text,
+                AllowDrop = true
+            };
+            // 合并列表拖动调顺序：拖起一项，放到目标项的上半部分插到它前面、
+            // 下半部分插到它后面，拖到空白处放最后。动的是 mergeVideos 本身，
+            // 再走 RefreshMergeList 重填列表，合并就按排好的顺序拼。
+            mergeList.MouseDown += (s, e) =>
+            {
+                if (e.Button != MouseButtons.Left) return;
+                int idx = mergeList.IndexFromPoint(e.Location);
+                if (idx >= 0) mergeList.DoDragDrop(idx, DragDropEffects.Move);
+            };
+            mergeList.DragOver += (s, e) => { e.Effect = DragDropEffects.Move; };
+            mergeList.DragDrop += (s, e) =>
+            {
+                if (!e.Data.GetDataPresent(typeof(int))) return;
+                int from = (int)e.Data.GetData(typeof(int));
+                Point p = mergeList.PointToClient(new Point(e.X, e.Y));
+                int to = mergeList.IndexFromPoint(p);
+                if (to < 0) to = mergeVideos.Count;
+                else
+                {
+                    Rectangle r = mergeList.GetItemRectangle(to);
+                    if (p.Y > r.Top + r.Height / 2) to++;
+                }
+                if (from < to) to--;
+                if (from == to || from < 0 || to < 0 || to > mergeVideos.Count) return;
+                string item = mergeVideos[from];
+                mergeVideos.RemoveAt(from);
+                mergeVideos.Insert(to, item);
+                RefreshMergeList();
+                mergeList.SelectedIndex = to;
             };
             listArea.Controls.Add(mergeList, 0, 0);
             listArea.SetRowSpan(mergeList, 2);
@@ -609,7 +640,7 @@ namespace VideoRename
             {
                 mergeList.Items.Add(Path.GetFileName(v));
             }
-            lblInfo.Text = "当前 " + mergeVideos.Count + " 个视频，将按列表顺序整段拼接";
+            lblInfo.Text = "当前 " + mergeVideos.Count + " 个视频，将按列表顺序整段拼接（拖动可调顺序）";
             lblInfo.ForeColor = Theme.Dim;
         }
 
