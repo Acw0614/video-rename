@@ -128,7 +128,7 @@ namespace VideoRename
                 ColumnCount = 2
             };
             titleRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            titleRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 80));
+            titleRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 90));
             lblTitle = new Label
             {
                 Text = "无损剪辑：" + fileName,
@@ -145,6 +145,7 @@ namespace VideoRename
                 Text = "反选",
                 Size = new Size(76, 30),
                 Anchor = AnchorStyles.Right,
+                Margin = new Padding(0),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Theme.Panel,
                 ForeColor = Theme.Text,
