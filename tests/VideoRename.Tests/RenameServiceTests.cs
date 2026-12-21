@@ -31,6 +31,23 @@ namespace VideoRename.Tests
         }
 
         [Fact]
+        public void ProcessFile_Mp4CoverAndMetadataTemplate_ProbesOnce()
+        {
+            using (var tools = new TestTools())
+            {
+                string video = tools.WriteVideo("clip.mp4", tools.StreamJson(
+                    StreamSpec.Video(0, "h264", 1280, 720), StreamSpec.Audio(1, "aac")));
+                string cover = tools.WriteImage("cover.jpg");
+
+                RenameResult result = RenameService.ProcessFile(
+                    video, "{name}-{resolutionP}", cover, tools.Ffprobe, tools.Ffmpeg);
+
+                Assert.True(result.ok);
+                Assert.Equal(1, tools.ProbeCount);
+            }
+        }
+
+        [Fact]
         public void ProcessFile_CoverWriteFails_ReturnsFalseAndLeavesEverythingUntouched()
         {
             using (var tools = new TestTools(failFfmpeg: true))

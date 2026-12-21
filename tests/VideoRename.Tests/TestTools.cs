@@ -26,6 +26,7 @@ namespace VideoRename.Tests
 
         private readonly string _log;
         private readonly bool _failFfmpeg;
+        public int ProbeCount { get; private set; }
 
         public FakeMediaProcessRunner(string log, bool failFfmpeg)
         {
@@ -60,6 +61,7 @@ namespace VideoRename.Tests
 
             bool isProbe = Path.GetFileName(fileName ?? string.Empty)
                 .StartsWith("ffprobe", StringComparison.OrdinalIgnoreCase);
+            if (isProbe) ProbeCount++;
             return Task.FromResult(isProbe ? Probe(arguments) : Encode(arguments));
         }
 
@@ -123,6 +125,8 @@ namespace VideoRename.Tests
     {
         private static readonly UTF8Encoding NoBom = new UTF8Encoding(false);
         private readonly IMediaProcessRunner savedRunner;
+        private readonly FakeMediaProcessRunner fakeRunner;
+        public int ProbeCount => fakeRunner.ProbeCount;
         private readonly int? savedRetryDelay;
         private readonly int? savedSidecarRetryDelay;
 
@@ -146,7 +150,8 @@ namespace VideoRename.Tests
             File.WriteAllText(Ffmpeg, string.Empty, NoBom);
 
             savedRunner = MediaProcessRunner.Current;
-            MediaProcessRunner.Current = new FakeMediaProcessRunner(FfmpegLog, failFfmpeg);
+            fakeRunner = new FakeMediaProcessRunner(FfmpegLog, failFfmpeg);
+            MediaProcessRunner.Current = fakeRunner;
 
             // 文件被锁的用例会走 ReplaceWithRetry，生产节奏是 19 × 750ms ≈ 14 秒。
             savedRetryDelay = FileOperations.RetryDelayMsOverride;

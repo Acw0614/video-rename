@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -881,7 +881,7 @@ private async Task PreviewFrameAsync(
         {
             string filterArg = scaleWidth > 0 ? $" -vf \"scale={scaleWidth}:-2\"" : "";
             string threads = singleThread ? " -threads 1" : "";
-            return $"-y -ss {secStr} -i \"{videoPath}\" -frames:v 1 -f image2pipe -vcodec png{filterArg}{threads} -q:v {quality} -";
+            return $"-hide_banner -loglevel error -y -ss {secStr} -i \"{videoPath}\" -frames:v 1 -f image2pipe -vcodec png{filterArg}{threads} -q:v {quality} -";
         }
 
         // 会被塞进视频文件当封面的那一帧统一用 JPEG：体积约是 PNG 的七分之一，
@@ -890,7 +890,7 @@ private async Task PreviewFrameAsync(
         // format=yuvj420p 是为了保证输出全范围 YUV；mjpeg 编码器要求这个。
         internal static string BuildCoverJpegArgs(string videoPath, string secStr, int quality = 2)
         {
-            return $"-y -ss {secStr} -i \"{videoPath}\" -frames:v 1 -f image2pipe -vcodec mjpeg -vf \"format=yuvj420p\" -q:v {quality} -";
+            return $"-hide_banner -loglevel error -y -ss {secStr} -i \"{videoPath}\" -frames:v 1 -f image2pipe -vcodec mjpeg -vf \"format=yuvj420p\" -q:v {quality} -";
         }
         internal static double ClampSeekSeconds(double totalSeconds, double seek)
         {

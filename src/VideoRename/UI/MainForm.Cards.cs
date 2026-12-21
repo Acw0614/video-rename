@@ -164,17 +164,17 @@ namespace VideoRename
                     }
 
                     string ffprobe = Media.FindTool("ffprobe.exe");
-                    int coverIndex = ((ffprobe != null) ? Media.FindCoverStreamIndex(ffprobe, videoPath) : (-1));
+                    int coverIndex = ((ffprobe != null) ? MediaMetadata.FindCoverStreamIndex(ffprobe, videoPath) : (-1));
                     bool ok = false;
                     if (coverIndex >= 0)
                     {
-                        string coverArgs = $"-y -i \"{videoPath}\" -map 0:{coverIndex} -frames:v 1 -update 1 -vf \"scale=240:-2\" -q:v 5 \"{tmp}\"";
+                        string coverArgs = $"-hide_banner -loglevel error -y -threads 1 -i \"{videoPath}\" -map 0:{coverIndex} -frames:v 1 -update 1 -vf \"scale=240:-2\" -q:v 5 \"{tmp}\"";
                         ok = CreateThumbnailFile(ffmpeg, coverArgs, tmp);
                     }
 
                     if (!ok)
                     {
-                        string frameArgs = $"-y -ss 0.8 -i \"{videoPath}\" -frames:v 1 -update 1 -vf \"scale=240:-2\" -q:v 5 \"{tmp}\"";
+                        string frameArgs = $"-hide_banner -loglevel error -y -threads 1 -ss 0.8 -i \"{videoPath}\" -frames:v 1 -update 1 -vf \"scale=240:-2\" -q:v 5 \"{tmp}\"";
                         ok = CreateThumbnailFile(ffmpeg, frameArgs, tmp);
                     }
 

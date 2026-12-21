@@ -29,7 +29,7 @@ namespace VideoRename
             return -1;
         }
 
-        private class StreamInfo
+        internal class StreamInfo
         {
             public int Index { get; set; }
             public string CodecType { get; set; }
@@ -39,18 +39,48 @@ namespace VideoRename
             public int Height { get; set; }
         }
 
+        /// <summary>一次 ffprobe 同时取回的流信息与改名元数据（封面+改名共用，少一次子进程）。</summary>
+        internal sealed class ProbeInfo
+        {
+            public List<StreamInfo> Streams;
+            public (int Width, int Height, double? Duration, long? Frames, double? Fps, bool MetaOk) NameMetadata;
+        }
+
         private static List<StreamInfo> GetStreamInfos(string ffprobe, string video)
+        {
+            ProbeInfo probe = Probe(ffprobe, video, includeNameMetadata: false);
+            return probe?.Streams;
+        }
+
+        /// <summary>
+        /// 一次 ffprobe 取回流信息 + 改名元数据。封面写入（非 MKV）要流映射、
+        /// 改名模板要分辨率/时长时，两边共用这一次探测，不再各发一次子进程。
+        /// </summary>
+        internal static ProbeInfo ReadProbeInfo(string ffprobe, string file)
+        {
+            return Probe(ffprobe, file, includeNameMetadata: true);
+        }
+
+        private static ProbeInfo Probe(string ffprobe, string video, bool includeNameMetadata)
         {
             try
             {
-                string args = string.Format("-v quiet -show_streams -show_entries stream=index,codec_type,codec_name,width,height,disposition.attached_pic -of json \"{0}\"", video);
+                string entries = includeNameMetadata
+                    ? "stream=index,codec_type,codec_name,width,height,nb_frames,avg_frame_rate,r_frame_rate,disposition.attached_pic:format=duration"
+                    : "stream=index,codec_type,codec_name,width,height,disposition.attached_pic";
+                string args = string.Format("-v quiet -show_entries {0} -of json \"{1}\"", entries, video);
                 var result = MediaProcessRunner.Run(ffprobe, args, TimeSpan.FromSeconds(5));
                 if (result.TimedOut || result.Canceled) return null;
 
                 var streams = new List<StreamInfo>();
                 using (JsonDocument doc = JsonDocument.Parse(result.StandardOutput))
                 {
-                    foreach (var element in doc.RootElement.GetProperty("streams").EnumerateArray())
+                    JsonElement root = doc.RootElement;
+                    var nameMetadata = includeNameMetadata
+                        ? ParseNameMetadata(root)
+                        : (0, 0, (double?)null, (long?)null, (double?)null, false);
+                    if (root.TryGetProperty("streams", out var streamElements))
+                    foreach (var element in streamElements.EnumerateArray())
                     {
                         int index = element.GetProperty("index").GetInt32();
                         string codecType = element.GetProperty("codec_type").GetString();
@@ -65,22 +95,27 @@ namespace VideoRename
 
                         streams.Add(new StreamInfo { Index = index, CodecType = codecType, CodecName = codecName, Width = width, Height = height, AttachedPic = attachedPic });
                     }
+                    streams.Sort((a, b) => a.Index.CompareTo(b.Index));
+                    return new ProbeInfo { Streams = streams, NameMetadata = nameMetadata };
                 }
-
-                streams.Sort((a, b) => a.Index.CompareTo(b.Index));
-                return streams;
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[GetStreamInfos] Exception: {ex.Message}");
+                Debug.WriteLine($"[Probe] Exception: {ex.Message}");
+                if (includeNameMetadata)
+                    Logger.Warn($"ffprobe改名元数据读取失败：{Path.GetFileName(video)}: {ex.Message}");
                 return null;
             }
         }
 
         public static string GetStreamMappingArgs(string ffprobe, string video, out int newCoverIndex)
         {
+            return GetStreamMappingArgs(GetStreamInfos(ffprobe, video), out newCoverIndex);
+        }
+
+        internal static string GetStreamMappingArgs(List<StreamInfo> streams, out int newCoverIndex)
+        {
             newCoverIndex = -1;
-            var streams = GetStreamInfos(ffprobe, video);
             if (streams == null || streams.Count == 0)
             {
                 Debug.WriteLine("[GetStreamMappingArgs] Failed to get stream info");
@@ -174,6 +209,12 @@ namespace VideoRename
         /// </summary>
         public static (int Width, int Height, double? Duration, long? Frames, double? Fps, bool MetaOk) ReadNameMetadata(string ffprobe, string file)
         {
+            ProbeInfo probe = Probe(ffprobe, file, includeNameMetadata: true);
+            return probe?.NameMetadata ?? (0, 0, null, null, null, false);
+        }
+
+        private static (int Width, int Height, double? Duration, long? Frames, double? Fps, bool MetaOk) ParseNameMetadata(JsonElement root)
+        {
             int width = 0, height = 0;
             double? duration = null;
             long? nbFrames = null;
@@ -181,77 +222,60 @@ namespace VideoRename
             bool hasRes = false;
             double durSec = 0;
 
-            try
+            if (root.TryGetProperty("format", out var fmt) &&
+                fmt.TryGetProperty("duration", out var durEl) &&
+                double.TryParse(durEl.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double d) && d >= 0)
             {
-                string args = string.Format("-v quiet -show_entries stream=index,codec_type,width,height,nb_frames,avg_frame_rate,r_frame_rate,disposition.attached_pic:format=duration -of json \"{0}\"", file);
-                var result = MediaProcessRunner.Run(ffprobe, args, TimeSpan.FromSeconds(5));
-                if (result.TimedOut || result.Canceled) return (0, 0, null, null, null, false);
+                durSec = d;
+                duration = d;
+            }
 
-                using (JsonDocument doc = JsonDocument.Parse(result.StandardOutput))
+            if (root.TryGetProperty("streams", out var streams))
+            {
+                bool seenFirstVideo = false;
+                foreach (var el in streams.EnumerateArray())
                 {
-                    JsonElement root = doc.RootElement;
+                    string codecType = el.TryGetProperty("codec_type", out var ct) ? ct.GetString() : null;
+                    if (codecType != "video") continue;
 
-                    if (root.TryGetProperty("format", out var fmt) &&
-                        fmt.TryGetProperty("duration", out var durEl) &&
-                        double.TryParse(durEl.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double d) && d >= 0)
+                    // 分辨率只看第一条视频流（旧 -select_streams v:0）；它没有宽高就是没有，不看后面的流
+                    if (!seenFirstVideo)
                     {
-                        durSec = d;
-                        duration = d;
-                    }
-
-                    if (root.TryGetProperty("streams", out var streams))
-                    {
-                        bool seenFirstVideo = false;
-                        foreach (var el in streams.EnumerateArray())
+                        seenFirstVideo = true;
+                        if (el.TryGetProperty("width", out var wEl) && el.TryGetProperty("height", out var hEl))
                         {
-                            string codecType = el.TryGetProperty("codec_type", out var ct) ? ct.GetString() : null;
-                            if (codecType != "video") continue;
-
-                            // 分辨率只看第一条视频流（旧 -select_streams v:0）；它没有宽高就是没有，不看后面的流
-                            if (!seenFirstVideo)
-                            {
-                                seenFirstVideo = true;
-                                if (el.TryGetProperty("width", out var wEl) && el.TryGetProperty("height", out var hEl))
-                                {
-                                    width = wEl.GetInt32();
-                                    height = hEl.GetInt32();
-                                    hasRes = true;
-                                }
-                            }
-
-                            int attachedPic = 0;
-                            if (el.TryGetProperty("disposition", out var disp) && disp.TryGetProperty("attached_pic", out var ap))
-                                attachedPic = ap.GetInt32();
-                            if (attachedPic == 1) continue;
-
-                            // 帧信息：第一条非附件视频流（旧 -select_streams V）；帧数与帧率可来自不同流，齐了才停
-                            if (nbFrames == null &&
-                                el.TryGetProperty("nb_frames", out var nbEl) &&
-                                long.TryParse(nbEl.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long n) && n > 0)
-                                nbFrames = n;
-
-                            if (fps <= 0)
-                            {
-                                if (el.TryGetProperty("avg_frame_rate", out var avgEl))
-                                    fps = ParseRational(avgEl.GetString());
-                                if (fps <= 0 && el.TryGetProperty("r_frame_rate", out var rEl))
-                                    fps = ParseRational(rEl.GetString());
-                            }
-
-                            if (nbFrames != null && fps > 0) break;
+                            width = wEl.GetInt32();
+                            height = hEl.GetInt32();
+                            hasRes = true;
                         }
                     }
 
-                    // 总帧数缺失时用 duration × avg_frame_rate 估算（MKV 常缺 nb_frames）
-                    if (nbFrames == null && fps > 0 && durSec > 0)
-                        nbFrames = (long)Math.Round(durSec * fps);
+                    int attachedPic = 0;
+                    if (el.TryGetProperty("disposition", out var disp) && disp.TryGetProperty("attached_pic", out var ap))
+                        attachedPic = ap.GetInt32();
+                    if (attachedPic == 1) continue;
+
+                    // 帧信息：第一条非附件视频流（旧 -select_streams V）；帧数与帧率可来自不同流，齐了才停
+                    if (nbFrames == null &&
+                        el.TryGetProperty("nb_frames", out var nbEl) &&
+                        long.TryParse(nbEl.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long n) && n > 0)
+                        nbFrames = n;
+
+                    if (fps <= 0)
+                    {
+                        if (el.TryGetProperty("avg_frame_rate", out var avgEl))
+                            fps = ParseRational(avgEl.GetString());
+                        if (fps <= 0 && el.TryGetProperty("r_frame_rate", out var rEl))
+                            fps = ParseRational(rEl.GetString());
+                    }
+
+                    if (nbFrames != null && fps > 0) break;
                 }
             }
-            catch (Exception ex)
-            {
-                Logger.Warn($"ffprobe改名元数据读取失败：{Path.GetFileName(file)}: {ex.Message}");
-                return (0, 0, null, null, null, false);
-            }
+
+            // 总帧数缺失时用 duration × avg_frame_rate 估算（MKV 常缺 nb_frames）
+            if (nbFrames == null && fps > 0 && durSec > 0)
+                nbFrames = (long)Math.Round(durSec * fps);
 
             return (width, height, duration, nbFrames, fps > 0 ? fps : (double?)null, duration.HasValue || hasRes);
         }

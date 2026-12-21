@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace VideoRename
 {
@@ -48,14 +50,30 @@ namespace VideoRename
             int ok = 0, fail = 0;
             // 封面图如果正好是某个视频的同名附属文件，会在改名时被搬走；
             // 后面的视频拿旧路径 SetCover 就会失败，所以每次都要先按"旧→新"清单解析一次。
+            // 预检确认封面不是附属文件时各视频互不依赖，与界面批量一样 4 并行；
+            // 是附属文件则保持串行，保住改名顺序依赖。
             var movedSidecars = new List<KeyValuePair<string, string>>();
-            for (int i = 0; i < videos.Count; i++)
+            var movedLock = new object();
+            void ProcessOne(int i)
             {
-                string effectiveCover = SidecarFiles.ResolvePath(movedSidecars, cover);
+                string effectiveCover;
+                lock (movedLock) { effectiveCover = SidecarFiles.ResolvePath(movedSidecars, cover); }
                 RenameResult result = RenameService.ProcessFile(videos[i], config.NameTemplate, effectiveCover);
-                if (result.movedSidecars != null) movedSidecars.AddRange(result.movedSidecars);
-                if (result.ok) ok++;
-                else fail++;
+                if (result.movedSidecars != null)
+                {
+                    lock (movedLock) { movedSidecars.AddRange(result.movedSidecars); }
+                }
+                if (result.ok) Interlocked.Increment(ref ok);
+                else Interlocked.Increment(ref fail);
+            }
+            if (cover == null || !SidecarFiles.AnyCoverIsSidecar(videos, new List<string> { cover }))
+            {
+                Parallel.For(0, videos.Count,
+                    new ParallelOptions { MaxDegreeOfParallelism = 4 }, ProcessOne);
+            }
+            else
+            {
+                for (int i = 0; i < videos.Count; i++) ProcessOne(i);
             }
             // 默认封面路径可能被搬走了，同步回配置，否则下次启动设置里的封面会失效
             string resolvedDefault = SidecarFiles.ResolvePath(movedSidecars, config.CoverImage);

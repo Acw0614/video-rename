@@ -14,6 +14,9 @@ namespace VideoRename
     internal class GifExportForm : Form
     {
         private readonly List<string> _videos;
+        // 计数只取决于筛选词（视频清单在弹窗生命周期内不变，前后秒数不影响个数），
+        // 按筛选词缓存，避免每次按键都全量重扫所有 .pbf、视频多时弹窗卡顿。
+        private readonly Dictionary<string, int> _countCache = new Dictionary<string, int>();
         private readonly TextBox _filterBox;
         private readonly NumericUpDown _beforeBox;
         private readonly NumericUpDown _afterBox;
@@ -131,7 +134,11 @@ namespace VideoRename
 
         private void RefreshCount()
         {
-            int count = GifExportService.PlanJobs(_videos, Filter).Count;
+            if (!_countCache.TryGetValue(Filter, out int count))
+            {
+                count = GifExportService.PlanJobs(_videos, Filter).Count;
+                _countCache[Filter] = count;
+            }
             bool durationOk = BeforeSeconds + AfterSeconds >= 0.5;
             if (!durationOk)
             {

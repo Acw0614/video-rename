@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 
 namespace VideoRename
@@ -15,13 +15,43 @@ namespace VideoRename
 
             Logger.Info($"开始重命名：{Path.GetFileName(videoPath)} 模板={template} 封面={coverPath ?? "无"}");
 
-            if (coverPath != null && !Media.SetCover(videoPath, coverPath, ffprobeOverride, ffmpegOverride))
+            // 非 MKV 封面写入要 ffprobe 流映射，改名模板要元数据时两者共用一次探测；
+            // 模板不需要元数据则不预探，SetCover 自己探流信息即可。
+            (int Width, int Height, double? Duration, long? Frames, double? Fps, bool MetaOk)? precomputedMeta = null;
+            if (coverPath != null)
             {
-                Logger.Warn($"封面替换失败：{Path.GetFileName(videoPath)} -> {ErrorMessages.Friendly(Media.LastError)}");
-                return new RenameResult { ok = false, msg = "封面替换失败: " + ErrorMessages.Friendly(Media.LastError) };
+                bool coverOk;
+                bool isMkv = string.Equals(Path.GetExtension(videoPath), ".mkv", StringComparison.OrdinalIgnoreCase);
+                if (!isMkv && MediaNaming.TemplateNeedsMetadata(template))
+                {
+                    string ffprobe = ffprobeOverride ?? Media.FindTool("ffprobe.exe");
+                    MediaMetadata.ProbeInfo probe = ffprobe == null
+                        ? null
+                        : MediaMetadata.ReadProbeInfo(ffprobe, videoPath);
+                    if (probe != null)
+                    {
+                        string mapArgs = MediaMetadata.GetStreamMappingArgs(probe.Streams, out int coverIndex);
+                        precomputedMeta = probe.NameMetadata;
+                        coverOk = Media.SetCover(videoPath, coverPath, ffprobeOverride, ffmpegOverride,
+                            mapArgs, coverIndex, hasPrecomputedMap: true);
+                    }
+                    else
+                    {
+                        coverOk = Media.SetCover(videoPath, coverPath, ffprobeOverride, ffmpegOverride);
+                    }
+                }
+                else
+                {
+                    coverOk = Media.SetCover(videoPath, coverPath, ffprobeOverride, ffmpegOverride);
+                }
+                if (!coverOk)
+                {
+                    Logger.Warn($"封面替换失败：{Path.GetFileName(videoPath)} -> {ErrorMessages.Friendly(Media.LastError)}");
+                    return new RenameResult { ok = false, msg = "封面替换失败: " + ErrorMessages.Friendly(Media.LastError) };
+                }
             }
 
-            string newName = Media.BuildNewName(videoPath, template, out string skipMsg, ffprobeOverride);
+            string newName = MediaNaming.BuildNewName(videoPath, template, out string skipMsg, ffprobeOverride, precomputedMeta);
             if (string.IsNullOrWhiteSpace(newName))
             {
                 Logger.Warn($"重命名跳过：{Path.GetFileName(videoPath)} -> {skipMsg ?? "无法生成文件名"}");

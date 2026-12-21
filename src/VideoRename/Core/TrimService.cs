@@ -262,10 +262,10 @@ namespace VideoRename
         }
 
         /// <summary>只有 mp4/mov/m4v 输出才加 +faststart（mkv 拒绝该旗标）。三处共用。</summary>
-        private static bool NeedsFaststart(string ext) => ext == ".mp4" || ext == ".mov" || ext == ".m4v";
+        internal static bool NeedsFaststart(string ext) => ext == ".mp4" || ext == ".mov" || ext == ".m4v";
 
         /// <summary>concat 解复用器合并命令：切段合并与多视频拼接共用同一套参数。</summary>
-        private static string BuildConcatArgs(string listPath, string ext, string outputPath)
+        internal static string BuildConcatArgs(string listPath, string ext, string outputPath)
         {
             string args = string.Format(
                 "-hide_banner -loglevel error -f concat -safe 0 -i \"{0}\" -c copy",
@@ -285,7 +285,7 @@ namespace VideoRename
             string start = seg.Start.ToString("F6", CultureInfo.InvariantCulture);
             string len = seg.Duration.ToString("F6", CultureInfo.InvariantCulture);
             string args = string.Format(
-                "-hide_banner -loglevel error -stats -ss {0} -i \"{1}\" -t {2} -c copy -avoid_negative_ts make_zero",
+                "-hide_banner -loglevel error -ss {0} -i \"{1}\" -t {2} -c copy -avoid_negative_ts make_zero",
                 start, video, len);
             if (NeedsFaststart(ext))
                 args += " -movflags +faststart";
@@ -321,7 +321,7 @@ namespace VideoRename
         }
 
         /// <summary>concat 解复用器里的路径转义：单引号包裹，内部单引号写成 '\''。</summary>
-        private static string EscapeConcatPath(string path)
+        internal static string EscapeConcatPath(string path)
         {
             return path.Replace("'", "'\\''");
         }

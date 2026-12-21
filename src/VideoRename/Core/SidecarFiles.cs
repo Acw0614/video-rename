@@ -68,6 +68,39 @@ namespace VideoRename
         }
 
         /// <summary>
+        /// 并行预检：本批任一视频的附属文件里有没有封面图。
+        /// 有 = 该视频改名会把封面图搬走，后续视频的封面路径依赖改名顺序，只能串行；
+        /// 没有 = 各视频互不影响，可以并行。只读目录做判断，不动任何文件。
+        /// 同一目录只枚举一次，多个视频共用文件清单。
+        /// </summary>
+        internal static bool AnyCoverIsSidecar(IEnumerable<string> videos, List<string> images)
+        {
+            if (videos == null || images == null || images.Count == 0) return false;
+            var coverSet = new HashSet<string>(images, StringComparer.OrdinalIgnoreCase);
+            var dirFiles = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            foreach (string video in videos)
+            {
+                string dir = Path.GetDirectoryName(video);
+                if (string.IsNullOrEmpty(dir)) continue;
+                if (!dirFiles.TryGetValue(dir, out var files))
+                {
+                    files = new List<string>();
+                    try
+                    {
+                        if (Directory.Exists(dir)) files.AddRange(Directory.EnumerateFiles(dir, "*.*", SearchOption.TopDirectoryOnly));
+                    }
+                    catch (Exception ex) { Logger.Warn($"附属文件扫描失败：{ex.Message}"); }
+                    dirFiles[dir] = files;
+                }
+                foreach (string sidecar in FindIn(files, Path.GetFileNameWithoutExtension(video)))
+                {
+                    if (coverSet.Contains(sidecar)) return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
         /// 把 oldVideoPath 的附属文件搬到 newVideoPath 的主文件名旁边。
         /// 目标名已存在时跳过并计入 Issues（绝不覆盖 —— 覆盖等于静默毁掉另一份书签）；
         /// 单个文件搬失败不影响其余，调用方拿 Issues 提示用户。

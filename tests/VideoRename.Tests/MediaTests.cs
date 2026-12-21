@@ -15,7 +15,7 @@ namespace VideoRename.Tests
             {
                 string video = tools.WriteVideo("no_cover.mp4", tools.StreamJson(StreamSpec.Video(0, "h264", 640, 480)));
 
-               string args = Media.GetStreamMappingArgs(tools.Ffprobe, video, out int newCoverIndex);
+               string args = MediaMetadata.GetStreamMappingArgs(tools.Ffprobe, video, out int newCoverIndex);
 
                Assert.Equal("-map 0:0 -map 1:v:0", args);
                 Assert.Equal(1, newCoverIndex);
@@ -29,7 +29,7 @@ namespace VideoRename.Tests
             {
                 string video = tools.WriteVideo("with_cover.mp4", tools.StreamJson(StreamSpec.Video(0, "h264", 640, 480), StreamSpec.Video(1, "mjpeg", 320, 240, attachedPic: true)));
 
-               string args = Media.GetStreamMappingArgs(tools.Ffprobe, video, out int newCoverIndex);
+               string args = MediaMetadata.GetStreamMappingArgs(tools.Ffprobe, video, out int newCoverIndex);
 
                Assert.Equal("-map 0:0 -map 1:v:0", args);
                 Assert.Equal(1, newCoverIndex);
@@ -43,7 +43,7 @@ namespace VideoRename.Tests
             {
                 string video = tools.WriteVideo("av.mp4", tools.StreamJson(StreamSpec.Video(0, "h264", 640, 480), StreamSpec.Audio(1, "aac")));
 
-                string args = Media.GetStreamMappingArgs(tools.Ffprobe, video, out int newCoverIndex);
+                string args = MediaMetadata.GetStreamMappingArgs(tools.Ffprobe, video, out int newCoverIndex);
 
                 Assert.Equal("-map 0:0 -map 0:1 -map 1:v:0", args);
                 Assert.Equal(1, newCoverIndex);
@@ -57,7 +57,7 @@ namespace VideoRename.Tests
             {
                 string video = tools.WriteVideo("multi.mp4", tools.StreamJson(StreamSpec.Video(0, "h264", 1280, 720), StreamSpec.Video(1, "mjpeg", 320, 240, attachedPic: true), StreamSpec.Video(2, "png", 32, 32)));
 
-               string args = Media.GetStreamMappingArgs(tools.Ffprobe, video, out int newCoverIndex);
+               string args = MediaMetadata.GetStreamMappingArgs(tools.Ffprobe, video, out int newCoverIndex);
 
                Assert.Equal("-map 0:0 -map 1:v:0", args);
                 Assert.Equal(1, newCoverIndex);
@@ -73,7 +73,7 @@ namespace VideoRename.Tests
                 Environment.SetEnvironmentVariable("VideoRenameTestFfprobeFail", "1");
                 try
                 {
-                    string args = Media.GetStreamMappingArgs(tools.Ffprobe, video, out int newCoverIndex);
+                    string args = MediaMetadata.GetStreamMappingArgs(tools.Ffprobe, video, out int newCoverIndex);
 
                     Assert.Null(args);
                     Assert.Equal(-1, newCoverIndex);
@@ -242,6 +242,19 @@ namespace VideoRename.Tests
         }
 
         [Fact]
+        public void BuildNewName_NameOnlyTemplate_DoesNotProbe()
+        {
+            using (var tools = new TestTools())
+            {
+                string video = tools.WriteVideo("clip.mp4", tools.StreamJson(StreamSpec.Video(0, "h264", 640, 480)));
+                string result = MediaNaming.BuildNewName(video, "{name}-x", out string skipMsg, tools.Ffprobe);
+                Assert.Equal("clip-x.mp4", result);
+                Assert.Null(skipMsg);
+                Assert.Equal(0, tools.ProbeCount);
+            }
+        }
+
+        [Fact]
         public void BuildNewName_DefaultTemplate_KeepsOriginalNamePrefixAndResolvedMetadata()
         {
             using (var tools = new TestTools())
@@ -249,7 +262,7 @@ namespace VideoRename.Tests
                 string video = tools.WriteVideo("clip.mp4", tools.StreamJson(StreamSpec.Video(0, "h264", 1280, 720)));
                 File.WriteAllText(video, new string('x', 1024));
 
-                string result = Media.BuildNewName(video, "{size}-{resolutionP}-{duration}", out string skipMsg);
+                string result = MediaNaming.BuildNewName(video, "{size}-{resolutionP}-{duration}", out string skipMsg);
 
                 Assert.StartsWith("clip", result);
                 Assert.EndsWith(".mp4", result);
@@ -270,7 +283,7 @@ namespace VideoRename.Tests
                     tools.StreamJson(StreamSpec.Video(0, "h264", 640, 360)));
                 File.WriteAllText(video, new string('x', 1024));
 
-                string result = Media.BuildNewName(video, "{resolutionP}-{size}-{duration}",
+                string result = MediaNaming.BuildNewName(video, "{resolutionP}-{size}-{duration}",
                     out string skipMsg, tools.Ffprobe);
 
                 int groups = System.Text.RegularExpressions.Regex.Matches(result, @"【[^】]*】").Count;
@@ -288,7 +301,7 @@ namespace VideoRename.Tests
                     tools.StreamJson(StreamSpec.Video(0, "h264", 640, 360, nbFrames: 2340, avgFrameRate: "50/1")));
                 File.WriteAllText(video, new string('x', 1024));
 
-                string result = Media.BuildNewName(video, "{frames}", out string skipMsg, tools.Ffprobe);
+                string result = MediaNaming.BuildNewName(video, "{frames}", out string skipMsg, tools.Ffprobe);
 
                 Assert.Contains("2340帧", result);
                 Assert.Null(skipMsg);
@@ -304,7 +317,7 @@ namespace VideoRename.Tests
                     tools.StreamJson(2.0, StreamSpec.Video(0, "h264", 640, 360, avgFrameRate: "50/1")));
                 File.WriteAllText(video, new string('x', 1024));
 
-                string result = Media.BuildNewName(video, "{frames}", out _, tools.Ffprobe);
+                string result = MediaNaming.BuildNewName(video, "{frames}", out _, tools.Ffprobe);
 
                 // 2.000s × 50 fps = 100 帧
                 Assert.Contains("100帧", result);
@@ -320,46 +333,9 @@ namespace VideoRename.Tests
                     tools.StreamJson(StreamSpec.Video(0, "h264", 640, 360, nbFrames: 2340, avgFrameRate: "30000/1001")));
                 File.WriteAllText(video, new string('x', 1024));
 
-                string result = Media.BuildNewName(video, "{fps}", out _, tools.Ffprobe);
+                string result = MediaNaming.BuildNewName(video, "{fps}", out _, tools.Ffprobe);
 
                 Assert.Contains("30fps", result);
-            }
-        }
-        [Fact]
-        public void RestoreAllCovers_NoVideos_ReturnsZero()
-        {
-            using (var tools = new TestTools())
-            {
-                int result = Media.RestoreAllCovers(new string[0], null, tools.Ffprobe, tools.Ffmpeg);
-                Assert.Equal(0, result);
-            }
-        }
-
-        [Fact]
-        public void RestoreAllCovers_ExtractFrameFailure_CountsFailures()
-        {
-            using (var tools = new TestTools())
-            {
-                string video = tools.WriteVideo("restore_fail.mp4", tools.StreamJson(StreamSpec.Video(0, "h264", 640, 480)));
-                // extractFrame returns null -> SetCover never called, counts as failure
-                Media.ExtractFrameHandler failHandler = (string v, out string err) => { err = "extract failed"; return null; };
-                int result = Media.RestoreAllCovers(new[] { video }, failHandler, tools.Ffprobe, tools.Ffmpeg);
-                Assert.Equal(0, result);
-            }
-        }
-
-        [Fact]
-        public void RestoreAllCovers_Success_ReturnsSuccessCount()
-        {
-            using (var tools = new TestTools())
-            {
-                string video = tools.WriteVideo("restore_ok.mp4", tools.StreamJson(StreamSpec.Video(0, "h264", 640, 480)));
-                string frame = tools.WriteImage("frame.jpg");
-                Media.ExtractFrameHandler okHandler = (string v, out string err) => { err = null; return frame; };
-                int result = Media.RestoreAllCovers(new[] { video }, okHandler, tools.Ffprobe, tools.Ffmpeg);
-
-                Assert.Equal(1, result);
-                Assert.Equal("fake output", File.ReadAllText(video));
             }
         }
     }

@@ -21,39 +21,6 @@ namespace VideoRename
         // 否则 List 内部数组会被并发改坏。串行时锁无竞争。锁不改变"累积表在调用线程更新"的约定。
         private readonly object _movedSidecarsLock = new object();
 
-        /// <summary>
-        /// 并行预检：本批任一视频的附属文件里有没有封面图。
-        /// 有 = 该视频改名会把封面图搬走，后续视频的封面路径依赖改名顺序，只能串行；
-        /// 没有 = 各视频的改名互不影响，可以并行。只读目录做判断，不动任何文件。
-        /// </summary>
-        private static bool AnyCoverIsSidecar(List<VideoItem> videos, List<string> images)
-        {
-            if (images == null || images.Count == 0) return false;
-            var coverSet = new HashSet<string>(images, StringComparer.OrdinalIgnoreCase);
-            // 只读预检：同一目录只枚举一次（原来每视频扫一遍整个目录）。
-            var dirFiles = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-            foreach (VideoItem v in videos)
-            {
-                string dir = Path.GetDirectoryName(v.path);
-                if (string.IsNullOrEmpty(dir)) continue;
-                if (!dirFiles.TryGetValue(dir, out var files))
-                {
-                    files = new List<string>();
-                    try
-                    {
-                        if (Directory.Exists(dir)) files.AddRange(Directory.EnumerateFiles(dir, "*.*", SearchOption.TopDirectoryOnly));
-                    }
-                    catch (Exception ex) { Logger.Warn($"附属文件扫描失败：{ex.Message}"); }
-                    dirFiles[dir] = files;
-                }
-                foreach (string sidecar in SidecarFiles.FindIn(files, Path.GetFileNameWithoutExtension(v.path)))
-                {
-                    if (coverSet.Contains(sidecar)) return true;
-                }
-            }
-            return false;
-        }
-
         private void RunAll()
         {
             List<VideoItem> videos = items.Where((VideoItem it) => !it.isImage).ToList();
@@ -138,7 +105,7 @@ namespace VideoRename
                 // 并行预检：只要有任何一张封面图是本批任一视频的附属文件，
                 // 该视频改名就会把封面图搬走，后续视频的封面路径依赖改名顺序——必须串行。
                 // 预检通过时各视频互不依赖，并行跑（SetCover 是整文件拷贝，I/O 为主）。
-                if (!coverMode || !AnyCoverIsSidecar(videos, images))
+                if (!coverMode || !SidecarFiles.AnyCoverIsSidecar(videos.Select(v => v.path), images))
                 {
                     Parallel.ForEach(Enumerable.Range(0, videos.Count),
                         new ParallelOptions { MaxDegreeOfParallelism = MaxBatchParallelism },
@@ -369,7 +336,7 @@ namespace VideoRename
             string ffprobe = Media.FindTool("ffprobe.exe");
             if (ffprobe != null)
             {
-                double? num = Media.ReadDurationSeconds(ffprobe, v.path);
+                double? num = MediaMetadata.ReadDurationSeconds(ffprobe, v.path);
                 if (num.HasValue) totalSeconds = num.Value;
             }
             return true;
@@ -632,7 +599,7 @@ namespace VideoRename
                     }
                     if (ffprobe != null)
                     {
-                        double? d = Media.ReadDurationSeconds(ffprobe, vp);
+                        double? d = MediaMetadata.ReadDurationSeconds(ffprobe, vp);
                         if (d.HasValue) { cumulative += d.Value; }
                     }
                 }
@@ -661,7 +628,7 @@ namespace VideoRename
             // 很容易撞上同一个名字互相覆盖；Guid 不会撞（SaveTempJpeg 同款做法）。
             string text2 = Path.Combine(Path.GetTempPath(), $"vframe_{Guid.NewGuid():N}.jpg");
             string arg = sec.ToString("0.###", CultureInfo.InvariantCulture);
-            string arguments = $"-y -ss {arg} -i \"{video}\" -frames:v 1 -q:v 2 \"{text2}\"";
+            string arguments = $"-hide_banner -loglevel error -y -threads 1 -ss {arg} -i \"{video}\" -frames:v 1 -q:v 2 \"{text2}\"";
             try
             {
                 MediaProcessResult result = MediaProcessRunner.Run(

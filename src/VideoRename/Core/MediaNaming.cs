@@ -6,7 +6,22 @@ namespace VideoRename
 {
     public static class MediaNaming
     {
+        /// <summary>模板是否需要 ffprobe 元数据（分辨率/时长/帧信息）。只用 {name}/{size}/{date}/{ext} 时不探测。</summary>
+        internal static bool TemplateNeedsMetadata(string template)
+        {
+            return template != null &&
+                (template.Contains("{resolutionP}") || template.Contains("{resolution}") ||
+                 template.Contains("{duration}") || template.Contains("{frames}") || template.Contains("{fps}"));
+        }
+
         public static string BuildNewName(string file, string template, out string skipMsg, string ffprobeOverride = null)
+        {
+            return BuildNewName(file, template, out skipMsg, ffprobeOverride, null);
+        }
+
+        internal static string BuildNewName(
+            string file, string template, out string skipMsg, string ffprobeOverride,
+            (int Width, int Height, double? Duration, long? Frames, double? Fps, bool MetaOk)? precomputedMeta)
         {
             skipMsg = null;
 
@@ -17,29 +32,38 @@ namespace VideoRename
             double durSec = 0;
             bool metaOk = false;
 
-            string ffprobe = ffprobeOverride ?? Media.FindTool("ffprobe.exe");
+            bool needsMetadata = TemplateNeedsMetadata(template);
+            string ffprobe = needsMetadata && precomputedMeta == null
+                ? ffprobeOverride ?? Media.FindTool("ffprobe.exe")
+                : null;
             bool useFfprobe = ffprobe != null && File.Exists(ffprobe);
 
             // 改名元数据一次取全：分辨率/时长/帧数/帧率共用一次 ffprobe（见 ReadNameMetadata），
             // 之前是时长、分辨率、帧信息各发一次子进程
             (int Width, int Height, double? Duration, long? Frames, double? Fps, bool MetaOk) meta =
                 (0, 0, null, null, null, false);
-            if (useFfprobe)
+            if (precomputedMeta.HasValue)
+            {
+                meta = precomputedMeta.Value;
+            }
+            else if (useFfprobe)
             {
                 meta = MediaMetadata.ReadNameMetadata(ffprobe, file);
+            }
+            if (needsMetadata)
+            {
                 w = meta.Width;
                 h = meta.Height;
                 if (meta.Duration.HasValue) durSec = meta.Duration.Value;
                 metaOk = meta.MetaOk;
+                if (!metaOk)
+                    metaOk = ShellMetadataReader.ReadShellInfo(file, out w, out h, out durSec);
             }
-
-            if (!metaOk)
-                metaOk = ShellMetadataReader.ReadShellInfo(file, out w, out h, out durSec);
 
             string size = Media.FormatSize(new FileInfo(file).Length);
             string res = Media.SimplifyRes(w, h);
-            string resP = Media.FormatResolutionP(h);
-            string durStr = Media.FormatDur(durSec);
+            string resP = TemplateTokens.FormatResolutionP(h);
+            string durStr = TemplateTokens.FormatDuration(durSec);
 
             bool hasName = template.Contains("{name}");
             bool hasExt = template.Contains("{ext}");
