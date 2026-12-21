@@ -430,12 +430,12 @@ namespace VideoRename
             
            const int btnGap = 8;
            const int rightMargin = 24;
-           const int btnGifWidth = 88;
+           const int btnGifWidth = 104;
            const int btnConfigWidth = 56;
            const int btnContextWidth = 56;
-           const int btnRestoreWidth = 88;
+           const int btnRestoreWidth = 96;
            const int btnRunWidth = 112;
-           const int tplMinWidth = 200;
+           const int tplMinWidth = 184;
            const int resetWidth = 60;
 
             // 底部一行：模板栏（弹性缩窄让位）| 导出 GIF | 模板 | 清空 | 重置封面 | 开始处理
