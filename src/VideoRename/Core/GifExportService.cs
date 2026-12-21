@@ -265,6 +265,9 @@ namespace VideoRename
         /// ffmpeg GIF 参数：两遍调色板（palettegen/paletteuse）画质最好。
         /// scale 用 min(档宽, 原宽) 保证只缩不放大；-ss 在 -i 前快速定位、
         /// 重编码时 ffmpeg 会精确丢帧到起点；-t 管时长，绝不用 -to（同剪辑规则）。
+        /// -threads 2 必须加：默认帧线程解码会缓冲大量全分辨率帧，4K 源实测
+        /// 单个 ffmpeg 吃 1.9GB 内存，限 2 线程降到 0.27GB 且速度不变；
+        /// 批量并行时不加这个限制会把机器内存吃爆、整机卡顿换页。
         /// </summary>
         internal static string BuildArgs(string video, double start, double duration, LadderStep step, string outputPath)
         {
@@ -276,7 +279,7 @@ namespace VideoRename
                 "[b][p]paletteuse=dither=bayer:bayer_scale=5",
                 step.Fps, step.Width, step.Colors);
             return string.Format(CultureInfo.InvariantCulture,
-                "-hide_banner -loglevel error -y -ss {0} -i \"{1}\" -t {2} -filter_complex \"{3}\" -loop 0 \"{4}\"",
+                "-hide_banner -loglevel error -y -threads 2 -ss {0} -i \"{1}\" -t {2} -filter_complex \"{3}\" -loop 0 \"{4}\"",
                 s, video, d, filter, outputPath);
         }
 

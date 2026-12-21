@@ -9,6 +9,7 @@ namespace VideoRename
     /// 书签导出 GIF 的参数弹窗：按标记名称筛选（包含匹配，留空 = 全部）、
     /// 标记点前后秒数。筛选词变化时实时数出将生成的 GIF 个数，
     /// 数个数与真正导出共用 GifExportService.PlanJobs，不会数一套做一套。
+    /// 标签一律 AutoSize 按文字定宽，弹窗给足宽度，避免高 DPI 下文字被截断。
     /// </summary>
     internal class GifExportForm : Form
     {
@@ -34,58 +35,37 @@ namespace VideoRename
             MinimizeBox = false;
             BackColor = Theme.Panel;
             ForeColor = Theme.Text;
-            ClientSize = new Size(440, 272);
+            ClientSize = new Size(520, 304);
 
-            var filterLabel = new Label
-            {
-                Text = "筛选标记名称（包含匹配，留空 = 全部标记）",
-                Location = new Point(24, 20),
-                Size = new Size(392, 22),
-                Font = new Font("Microsoft YaHei UI", 9.5f),
-                ForeColor = Theme.Text
-            };
+            var filterLabel = MakeLabel("筛选标记名称（留空 = 全部）", new Point(28, 24));
             _filterBox = new TextBox
             {
                 Text = filter ?? string.Empty,
-                Location = new Point(24, 46),
-                Size = new Size(392, 28),
-                Font = new Font("Microsoft YaHei UI", 10f)
+                Location = new Point(28, 54),
+                Size = new Size(464, 30),
+                Font = new Font("Microsoft YaHei UI", 10.5f)
             };
             _filterBox.TextChanged += delegate { RefreshCount(); };
 
-            var beforeLabel = new Label
-            {
-                Text = "标记点前（秒）",
-                Location = new Point(24, 92),
-                Size = new Size(140, 22),
-                Font = new Font("Microsoft YaHei UI", 9.5f),
-                ForeColor = Theme.Text
-            };
-            _beforeBox = MakeSecondsBox(beforeSeconds, new Point(24, 118));
+            var beforeLabel = MakeLabel("标记点前（秒）", new Point(28, 108));
+            _beforeBox = MakeSecondsBox(beforeSeconds, new Point(28, 138));
             _beforeBox.ValueChanged += delegate { RefreshCount(); };
 
-            var afterLabel = new Label
-            {
-                Text = "标记点后（秒）",
-                Location = new Point(196, 92),
-                Size = new Size(140, 22),
-                Font = new Font("Microsoft YaHei UI", 9.5f),
-                ForeColor = Theme.Text
-            };
-            _afterBox = MakeSecondsBox(afterSeconds, new Point(196, 118));
+            var afterLabel = MakeLabel("标记点后（秒）", new Point(268, 108));
+            _afterBox = MakeSecondsBox(afterSeconds, new Point(268, 138));
             _afterBox.ValueChanged += delegate { RefreshCount(); };
 
             _countLabel = new Label
             {
-                Location = new Point(24, 164),
-                Size = new Size(392, 44),
+                Location = new Point(28, 188),
+                Size = new Size(464, 52),
                 Font = new Font("Microsoft YaHei UI", 9.5f),
                 ForeColor = Theme.Dim
             };
 
-            _okButton = MakeButton("开始导出", new Point(212, 220));
+            _okButton = MakeButton("开始导出", new Point(272, 248));
             _okButton.Click += delegate { DialogResult = DialogResult.OK; Close(); };
-            var cancelButton = MakeButton("取消", new Point(316, 220));
+            var cancelButton = MakeButton("取消", new Point(392, 248));
             cancelButton.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
 
             Controls.Add(filterLabel);
@@ -103,20 +83,31 @@ namespace VideoRename
             RefreshCount();
         }
 
+        private static Label MakeLabel(string text, Point location)
+        {
+            return new Label
+            {
+                Text = text,
+                Location = location,
+                AutoSize = true,
+                Font = new Font("Microsoft YaHei UI", 9.5f),
+                ForeColor = Theme.Text
+            };
+        }
+
         private static NumericUpDown MakeSecondsBox(double value, Point location)
         {
             var box = new NumericUpDown
             {
                 Location = location,
-                Size = new Size(140, 28),
-                Font = new Font("Microsoft YaHei UI", 10f),
+                Size = new Size(180, 30),
+                Font = new Font("Microsoft YaHei UI", 10.5f),
                 Minimum = 0,
                 Maximum = 30,
                 DecimalPlaces = 1,
                 Increment = 0.5m
             };
-            decimal v = (decimal)Math.Max(0, Math.Min(30, value));
-            box.Value = v;
+            box.Value = (decimal)Math.Max(0, Math.Min(30, value));
             return box;
         }
 
@@ -126,7 +117,7 @@ namespace VideoRename
             {
                 Text = text,
                 Location = location,
-                Size = new Size(100, 36),
+                Size = new Size(100, 38),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Theme.Panel,
                 ForeColor = Theme.Text,
@@ -154,7 +145,7 @@ namespace VideoRename
             }
             else
             {
-                _countLabel.Text = $"将生成 {count} 个 GIF（每个不超过 2MB，2MB 内尽量大），\n落在视频同目录的 gif 文件夹。";
+                _countLabel.Text = $"将生成 {count} 个 GIF，每个不超过 2MB（2MB 内尽量大），\n落在视频同目录的 gif 文件夹。";
                 _okButton.Enabled = true;
             }
         }

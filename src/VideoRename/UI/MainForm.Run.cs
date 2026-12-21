@@ -200,8 +200,10 @@ namespace VideoRename
                 _ = Task.Run(() =>
                 {
                     int ok = 0, skipped = 0, failed = 0, done = 0;
+                    // GIF 是 CPU 重编码 + 解码吃内存，不像流复制/I/O 批量那样能开 4 并行；
+                    // 2 并行保机器不卡，批量速度靠单条编码本身快。
                     Parallel.ForEach(jobs,
-                        new ParallelOptions { MaxDegreeOfParallelism = MaxBatchParallelism },
+                        new ParallelOptions { MaxDegreeOfParallelism = 2 },
                         job =>
                         {
                             GifExportService.GifResult r = GifExportService.ExportOne(job, before, after);

@@ -129,6 +129,8 @@ namespace VideoRename.Tests
                 new GifExportService.LadderStep(640, 12, 256),
                 "D:\\v\\gif\\03_A.gif");
 
+            // 限解码线程：默认帧线程在 4K 源上单进程吃 1.9GB，限 2 线程降到 0.27GB
+            Assert.Contains("-threads 2", args);
             Assert.Contains("-ss 290.000000", args);
             Assert.Contains("-t 3.000000", args);
             Assert.DoesNotContain(" -to ", args);
