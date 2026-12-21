@@ -4,6 +4,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
@@ -17,6 +19,26 @@ namespace VideoRename
         // 版本号唯一真相源是 csproj 的 <Version>；这里从程序集读出 major.minor 显示。
         // 之前是硬编码 "v1.5"，csproj 里却是 1.0.0——两边各说各话。
         private static readonly string APP_VERSION = "v" + (typeof(MainForm).Assembly.GetName().Version?.ToString(2) ?? "?");
+
+        // 状态栏版本标识带 exe 构建时间（文件最后修改时间，本地时区）：
+        // 版本号长期不变，分不清实机跑的是哪一版构建，排查问题先对这个时间。
+        private static readonly string VERSION_TEXT = BuildVersionText();
+
+        private static string BuildVersionText()
+        {
+            try
+            {
+                string exe = Environment.ProcessPath;
+                if (!string.IsNullOrEmpty(exe) && File.Exists(exe))
+                    return APP_VERSION + " · " +
+                        File.GetLastWriteTime(exe).ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
+            }
+            catch
+            {
+                // 取不到构建时间只显示版本号，不报错。
+            }
+            return APP_VERSION;
+        }
 
         // 批量/抽帧运行中标志（由 SetRunButtonState 维护）：处理期间挡下"移除/清空卡片"，
         // 否则移除卡片里的 KillAllTracked 会把正在跑的 ffmpeg 全部杀掉。
@@ -94,7 +116,9 @@ namespace VideoRename
             Theme.Apply();
             Text = "淮 · Video Rename";
             base.Size = AdaptSize(880, 640);
-            MinimumSize = new Size(560, 500);
+            // 最小宽度须容下底栏：左右边距 48 + 模板栏下限 200 + 五按钮 400 + 5 间距 40 = 688，
+            // 再窄按钮组就会被挤出窗外截断。
+            MinimumSize = new Size(700, 500);
             WindowPlacement.Apply(config, this);
             base.FormBorderStyle = FormBorderStyle.None;
             BackColor = Theme.BG;

@@ -151,7 +151,7 @@ namespace VideoRename
                     pen.DashStyle = DashStyle.Dash;
                     e.Graphics.DrawRectangle(pen, 0, 0, cardsPanel.Width - 1, cardsPanel.Height - 1);
                 }
-                // 选框用屏幕 DC 的 XOR 虚线框绘制，盖在所有控件之上，不画在面板层。
+                // 选框用屏幕 DC 的 XOR 粗框绘制，盖在所有控件之上，不画在面板层。
             };
             base.Controls.Add(cardsPanel);
             overlayTop = new FadeOverlay(top: true)
@@ -371,7 +371,7 @@ namespace VideoRename
             };
             versionStatus = new Label
             {
-                Text = APP_VERSION,
+                Text = VERSION_TEXT,
                 Font = new Font("Microsoft YaHei UI", 8.5f),
                 ForeColor = Theme.Dimmer,
                 AutoSize = true,
@@ -428,26 +428,32 @@ namespace VideoRename
 
             int btnRowY = h - bottomAreaHeight + 12;
             
-           const int btnGap = 10;
+           const int btnGap = 8;
            const int rightMargin = 24;
-           const int btnGifWidth = 96;
-           const int btnConfigWidth = 60;
-           const int btnContextWidth = 60;
-           const int btnRestoreWidth = 96;
-           const int btnRunWidth = 128;
-           const int tplMinWidth = 300;
+           const int btnGifWidth = 88;
+           const int btnConfigWidth = 56;
+           const int btnContextWidth = 56;
+           const int btnRestoreWidth = 88;
+           const int btnRunWidth = 112;
+           const int tplMinWidth = 200;
            const int resetWidth = 60;
 
             // 底部一行：模板栏（弹性缩窄让位）| 导出 GIF | 模板 | 清空 | 重置封面 | 开始处理
+            // 模板栏与五个按钮之间共 5 个等宽间距，公式必须全算进去：
+            // 旧公式少算一个 gap，「重置封面」与「开始处理」间距恒为 0 贴在一起，
+            // 窄窗时模板栏下限 300 还会把按钮链挤出窗外、右端截断。
+            // 按钮宽度按各自文案收紧（开始处理文案已缩短为「开始处理 {num}」），
+            // 模板栏下限降到 200，窄窗先缩模板栏、按钮组间距恒定不挤压。
             int tplBorderLeft = 24;
+            int buttonsWidth = btnGifWidth + btnConfigWidth + btnContextWidth
+                + btnRestoreWidth + btnRunWidth + btnGap * 5;
             int tplBorderWidth = Math.Max(tplMinWidth,
-                w - tplBorderLeft - rightMargin
-                - btnGifWidth - btnGap - btnConfigWidth - btnGap
-                - btnContextWidth - btnGap - btnRestoreWidth - btnGap - btnRunWidth);
+                w - tplBorderLeft - rightMargin - buttonsWidth);
             int btnGifLeft = tplBorderLeft + tplBorderWidth + btnGap;
             int btnConfigLeft = btnGifLeft + btnGifWidth + btnGap;
             int btnContextLeft = btnConfigLeft + btnConfigWidth + btnGap;
             int btnRestoreLeft = btnContextLeft + btnContextWidth + btnGap;
+            int btnRunLeft = btnRestoreLeft + btnRestoreWidth + btnGap;
 
            tplBorder.SetBounds(tplBorderLeft, btnRowY, tplBorderWidth, 40);
            tplBox.SetBounds(4, 6, Math.Max(20, tplBorderWidth - resetWidth - 8), 28);
@@ -457,7 +463,7 @@ namespace VideoRename
            btnConfig.SetBounds(btnConfigLeft, btnRowY, btnConfigWidth, 36);
            btnContext.SetBounds(btnContextLeft, btnRowY, btnContextWidth, 36);
            btnRestoreCover.SetBounds(btnRestoreLeft, btnRowY, btnRestoreWidth, 36);
-           btnRun.SetBounds(w - rightMargin - btnRunWidth, btnRowY, btnRunWidth, 36);
+           btnRun.SetBounds(btnRunLeft, btnRowY, btnRunWidth, 36);
 
             int barW = bar.Width > 0 ? bar.Width : w;
             versionStatus.Location = new Point(barW - versionStatus.PreferredWidth - 24, 3);

@@ -27,7 +27,7 @@ namespace VideoRename
         private HashSet<CardControl> boxSelectOriginal;
         private readonly HashSet<Control> boxSelectHookedControls = new HashSet<Control>();
 
-        // 选框用屏幕 DC 的 XOR 虚线框（ControlPaint.DrawReversibleFrame）绘制，
+        // 选框用屏幕 DC 的 XOR 粗框（ControlPaint.DrawReversibleFrame）绘制，
         // 画在所有控件之上，不受子控件重画顺序影响。旧的透明覆盖层子控件
         // 方案实机证明不可靠：卡片切换选中整卡重画会擦掉覆盖层选框像素，
         // 失效/补画顺序无法保证覆盖层最后画，拖动中选框消失。
@@ -563,7 +563,7 @@ namespace VideoRename
             UpdateRunButton(refreshStatus: false);
         }
 
-        // 内容坐标选区换回窗体客户区坐标，再转屏幕坐标供 XOR 虚线框绘制。
+        // 内容坐标选区换回窗体客户区坐标，再转屏幕坐标供 XOR 粗框绘制。
         // 自动滚动时锚点随内容移动，矩形与实际选中范围保持一致。
         private Rectangle CardBoxSelectionFormRect()
         {
@@ -591,9 +591,13 @@ namespace VideoRename
 
             SyncBoxSelectionRepaint();
             Rectangle screenRect = RectangleToScreen(formRect);
-            boxSelectDrawnColor = Theme.BG;
+            // 粗实线框 + 黑色参数：backColor 名义是框后背景色，但传浅色
+            // Theme.BG 时 XOR 结果接近恒等、实机看不见；Thick+Black 是
+            // 可逆框的标准可见组合，浅色卡片上反转为深色、深色主题下
+            // 反转为浅色，两种主题都对比强烈。擦除必须同参数。
+            boxSelectDrawnColor = Color.Black;
             ControlPaint.DrawReversibleFrame(
-                screenRect, boxSelectDrawnColor, FrameStyle.Dashed);
+                screenRect, boxSelectDrawnColor, FrameStyle.Thick);
             boxSelectDrawnScreenRect = screenRect;
             boxSelectFrameDrawn = true;
         }
@@ -605,7 +609,7 @@ namespace VideoRename
         {
             if (!boxSelectFrameDrawn) return;
             ControlPaint.DrawReversibleFrame(
-                boxSelectDrawnScreenRect, boxSelectDrawnColor, FrameStyle.Dashed);
+                boxSelectDrawnScreenRect, boxSelectDrawnColor, FrameStyle.Thick);
             boxSelectFrameDrawn = false;
             boxSelectDrawnScreenRect = Rectangle.Empty;
         }
@@ -835,7 +839,7 @@ namespace VideoRename
         private void UpdateRunButton(bool refreshStatus = true)
         {
             int num = GetBatchScopeVideos().Count;
-            string text = ((num == 0) ? "开始处理" : $"开始处理 {num} 个视频");
+            string text = ((num == 0) ? "开始处理" : $"开始处理 {num}");
             if (btnRun.Text != text) btnRun.Text = text;
             if (tt != null)
             {
