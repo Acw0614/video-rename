@@ -834,13 +834,13 @@ namespace VideoRename
         }
 
 
-        // 「开始处理」计数随作用范围变：有选中显示选中数，无选中显示全部视频数。
+        // 「开始处理」按钮不带数字（用户要求删掉），作用范围只在悬停提示里报数：
+        // 有选中只处理选中，无选中处理全部。
         // refreshStatus=false 供选中变化时调用，只刷按钮不抢状态栏文案。
         private void UpdateRunButton(bool refreshStatus = true)
         {
             int num = GetBatchScopeVideos().Count;
-            string text = ((num == 0) ? "开始处理" : $"开始处理 {num}");
-            if (btnRun.Text != text) btnRun.Text = text;
+            if (btnRun.Text != "开始处理") btnRun.Text = "开始处理";
             if (tt != null)
             {
                 string tip = HasSelectedVideos()
@@ -896,7 +896,7 @@ namespace VideoRename
                     btnRun.Text = (running ? "处理中..." : text);
                     btnRestoreCover.Enabled = !running;
                     btnExportGif.Enabled = !running;
-                    // 跑完恢复带计数的文案（选中几个显示几个），别停在光秃秃的「开始处理」。
+                    // 跑完恢复按钮文案与悬停提示的作用范围。
                     if (!running) UpdateRunButton(refreshStatus: false);
                 });
             }
