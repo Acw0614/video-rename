@@ -119,6 +119,8 @@ namespace VideoRename
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            // 关闭前先擦 XOR 选框，不在屏幕上留残影。
+            EraseBoxSelectionFrame();
             WindowPlacement.Capture(config, this);
             config.Save();
             ProcessTracker.KillAllTracked();

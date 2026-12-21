@@ -26,7 +26,21 @@ namespace VideoRename
         private Point boxSelectCurrentContent;
         private HashSet<CardControl> boxSelectOriginal;
         private readonly HashSet<Control> boxSelectHookedControls = new HashSet<Control>();
-        private BoxSelectionOverlay boxSelectionOverlay;
+
+        // 选框用屏幕 DC 的 XOR 虚线框（ControlPaint.DrawReversibleFrame）绘制，
+        // 画在所有控件之上，不受子控件重画顺序影响。旧的透明覆盖层子控件
+        // 方案实机证明不可靠：卡片切换选中整卡重画会擦掉覆盖层选框像素，
+        // 失效/补画顺序无法保证覆盖层最后画，拖动中选框消失。
+        // XOR 纪律：同一矩形同参数画两次即擦除。已画出的屏幕矩形与颜色
+        // 必须原样记录，任何更新/结束/取消/移动/尺寸变化都先擦旧框，
+        // 且擦框后、画新框前要同步重画被切换的卡片（Invalidate 是异步的，
+        // 不同步的话卡片稍后重画仍会擦掉新框的像素）。
+        private Rectangle boxSelectDrawnScreenRect;
+        private Color boxSelectDrawnColor;
+        private bool boxSelectFrameDrawn;
+        // Resize 布局进行中：中途触发的 Scroll 事件不得提前画框，
+        // 否则后续卡片重排的异步重画会擦掉它。布局全部完成后再统一画回。
+        private bool boxSelectLayoutInProgress;
 
         // 拖动超过阈值后，本次松开不应再触发起点控件的普通点击
         // （卡片切换、缩略图播放、赞助/帮助）。标志在跨过阈值时就置位，
@@ -280,19 +294,17 @@ namespace VideoRename
         // 外部文件拖放走 OLE DragDrop，不经过这里的 MouseDown，不受影响。
         private void SetupCardBoxSelection()
         {
-            boxSelectionOverlay = new BoxSelectionOverlay
-            {
-                // 不用 Dock.Fill：标题栏/底栏也是 Dock 控件，填充范围会受停靠顺序影响；
-                // 覆盖层必须严格铺满窗体客户区，矩形坐标才与窗体坐标一致。
-                Bounds = ClientRectangle,
-                Anchor = AnchorStyles.Top | AnchorStyles.Bottom |
-                    AnchorStyles.Left | AnchorStyles.Right
-            };
-            Controls.Add(boxSelectionOverlay);
-            boxSelectionOverlay.BringToFront();
-
             HookBoxSelection(this);
             boxSelectScrollTimer.Tick += delegate { AutoScrollCardBoxSelection(); };
+            // 窗体移动（键盘移动等）时旧屏幕矩形位置已失效：
+            // 先按记录原样擦掉，再同步重画后按新位置画回，绝不留残影。
+            Move += delegate
+            {
+                if (!boxSelecting) return;
+                EraseBoxSelectionFrame();
+                SyncBoxSelectionRepaint();
+                DrawBoxSelectionFrame();
+            };
         }
 
         // 递归挂框选起始逻辑。动态添加的卡片在 LayoutCards 里调用本方法；
@@ -327,8 +339,7 @@ namespace VideoRename
             // 底栏各按钮、标题栏圆点）保持纯点击；模板编辑器是文本输入区，
             // 保留它自己的选词/拖字段行为。赞助/帮助是 Label，纳入框选范围，
             // 靠点击抑制保证普通点击仍打开对应窗口、拖动则框选。
-            return control == boxSelectionOverlay ||
-                control is Button ||
+            return control is Button ||
                 control is GhostButton ||
                 control is DotButton ||
                 control is TemplateEditor ||
@@ -365,6 +376,8 @@ namespace VideoRename
             var origin = sender as Control;
             if (origin == null) return;
 
+            // 防御：上一次拖动若因异常还留着已画的 XOR 框，先擦掉再开始。
+            EraseBoxSelectionFrame();
             // 新的一次按下开始，旧的点击抑制作废（它只应挡住上一次拖动的松开）。
             boxSelectSuppressClickControl = null;
 
@@ -408,12 +421,16 @@ namespace VideoRename
                 // 跨过阈值立刻置抑制标志：卡片 MouseUp 等处理器订阅更早、
                 // 松开时会先于框选 MouseUp 运行，必须在那之前就挡住。
                 boxSelectSuppressClickControl = boxSelectOrigin;
-                ShowBoxSelectionOverlay();
                 boxSelectScrollTimer.Start();
+            }
+            else
+            {
+                // XOR 顺序纪律：先擦旧框，再更新选中/高亮并同步重画，最后画新框。
+                EraseBoxSelectionFrame();
             }
             boxSelectCurrentContent = FormPointToCardsContent(boxSelectCurrentFormPoint);
             ApplyCardBoxSelection();
-            UpdateBoxSelectionOverlay();
+            DrawBoxSelectionFrame();
         }
 
         private void BoxSelection_MouseUp(object sender, MouseEventArgs e)
@@ -425,6 +442,8 @@ namespace VideoRename
             boxSelectCurrentFormPoint = BoxSelectionFormPoint(origin, e);
             if (boxSelecting)
             {
+                // 先擦框，再做最终选中更新，松开后不留残影。
+                EraseBoxSelectionFrame();
                 boxSelectCurrentContent = FormPointToCardsContent(boxSelectCurrentFormPoint);
                 ApplyCardBoxSelection();
                 UpdateContextButton();
@@ -513,16 +532,17 @@ namespace VideoRename
                 if (card.Selected != next)
                 {
                     card.Selected = next;
+                    // 同步重画被切换的卡片：Invalidate 是异步的，若等它稍后
+                    // 自己重画，会把随后画上的 XOR 选框像素擦掉。
+                    card.Update();
                     toggled = true;
                 }
             }
             if (toggled)
             {
-                // 卡片切换选中会整卡重画，画在共享表面上会擦掉覆盖层选框的像素；
-                // 随即失效覆盖层，让它（WS_EX_TRANSPARENT，排在下层控件之后画）
-                // 在同一轮绘制里把选框补画回来，拖动中选框不消失。
-                boxSelectionOverlay?.Invalidate();
                 UpdateRunButton(refreshStatus: false);
+                // 按钮文字变化的异步重画同理，画新框前先同步刷掉。
+                btnRun?.Update();
             }
         }
 
@@ -543,7 +563,7 @@ namespace VideoRename
             UpdateRunButton(refreshStatus: false);
         }
 
-        // 内容坐标选区换回窗体客户区坐标，供顶层覆盖层绘制。
+        // 内容坐标选区换回窗体客户区坐标，再转屏幕坐标供 XOR 虚线框绘制。
         // 自动滚动时锚点随内容移动，矩形与实际选中范围保持一致。
         private Rectangle CardBoxSelectionFormRect()
         {
@@ -555,37 +575,56 @@ namespace VideoRename
             return rect;
         }
 
-        private void ShowBoxSelectionOverlay()
+        // 画新框。调用前必须已擦旧框、已更新选中并同步重画被切换的卡片；
+        // 这里再同步刷一遍可能被失效的面板/渐变层/按钮，确保画框之后
+        // 没有异步重画来擦它的像素。已画状态下重复调用直接返回，
+        // 防止同矩形画两次把框擦掉却以为还画着。
+        private void DrawBoxSelectionFrame()
         {
-            if (boxSelectionOverlay == null) return;
-            boxSelectionOverlay.SelectionRectangle = CardBoxSelectionFormRect();
-            boxSelectionOverlay.Visible = true;
-            boxSelectionOverlay.BringToFront();
-            UpdateBoxSelectionOverlay();
+            if (!boxSelecting || boxSelectFrameDrawn) return;
+            Rectangle formRect = CardBoxSelectionFormRect();
+            // 纯水平/纯垂直拖动时一维为 0，补到 1px 保证框可见。
+            if (formRect.Width <= 0) formRect.Width = 1;
+            if (formRect.Height <= 0) formRect.Height = 1;
+            formRect.Intersect(ClientRectangle);
+            if (formRect.Width <= 0 || formRect.Height <= 0) return;
+
+            SyncBoxSelectionRepaint();
+            Rectangle screenRect = RectangleToScreen(formRect);
+            boxSelectDrawnColor = Theme.BG;
+            ControlPaint.DrawReversibleFrame(
+                screenRect, boxSelectDrawnColor, FrameStyle.Dashed);
+            boxSelectDrawnScreenRect = screenRect;
+            boxSelectFrameDrawn = true;
         }
 
-        private void UpdateBoxSelectionOverlay()
+        // 擦掉已画的 XOR 框：同一屏幕矩形、同一颜色参数再画一次。
+        // 所有结束路径（松开/Esc/取消/捕获丢失/移动/尺寸变化/关闭）
+        // 都先调它；未画时是空操作，可安全重复调用。
+        private void EraseBoxSelectionFrame()
         {
-            if (boxSelectionOverlay == null || !boxSelecting) return;
-            Rectangle oldRect = boxSelectionOverlay.SelectionRectangle;
-            Rectangle newRect = CardBoxSelectionFormRect();
-            boxSelectionOverlay.SelectionRectangle = newRect;
-            // 透明覆盖层下方的卡片必须先重画，半透明填充才不会留下残影；
-            // 只失效新旧矩形并集并带子控件，避免整窗重绘闪烁。
-            Rectangle dirty = Rectangle.Union(oldRect, newRect);
-            if (dirty.Width > 0 && dirty.Height > 0)
-                Invalidate(dirty, true);
-            boxSelectionOverlay.Invalidate();
+            if (!boxSelectFrameDrawn) return;
+            ControlPaint.DrawReversibleFrame(
+                boxSelectDrawnScreenRect, boxSelectDrawnColor, FrameStyle.Dashed);
+            boxSelectFrameDrawn = false;
+            boxSelectDrawnScreenRect = Rectangle.Empty;
         }
 
-        private void HideBoxSelectionOverlay()
+        // 同步刷掉当前所有待重画区域。Invalidate 异步排队，若画框后
+        // 才轮到它们重画，会擦掉选框像素。只刷无效区域，无效为空时是空操作。
+        private void SyncBoxSelectionRepaint()
         {
-            if (boxSelectionOverlay == null || !boxSelectionOverlay.Visible) return;
-            Rectangle oldRect = boxSelectionOverlay.SelectionRectangle;
-            boxSelectionOverlay.Visible = false;
-            boxSelectionOverlay.SelectionRectangle = Rectangle.Empty;
-            if (oldRect.Width > 0 && oldRect.Height > 0)
-                Invalidate(oldRect, true);
+            // 子控件各有自己的无效区域，父控件 Update 不会替它们画，
+            // 逐个刷：卡片、面板、渐变层、拖放区、模板栏、按钮、窗体本身。
+            // 无效区域为空时 Update 是空操作，每次 MouseMove 调用成本可忽略。
+            foreach (CardControl card in cards) card.Update();
+            cardsPanel?.Update();
+            overlayTop?.Update();
+            overlayBottom?.Update();
+            dropZone?.Update();
+            tplBorder?.Update();
+            btnRun?.Update();
+            Update();
         }
 
         // 框选拖到列表上下边缘时自动滚动，鼠标停在边缘（或列表外上下方）
@@ -606,14 +645,18 @@ namespace VideoRename
             int current = -cardsPanel.AutoScrollPosition.Y;
             int next = Math.Max(0, Math.Min(maxScroll, current + delta));
             if (next == current) return;
+            // 先擦框再滚动，滚动/选中更新并同步重画后画新框，框跟随滚动不残影。
+            EraseBoxSelectionFrame();
             cardsPanel.AutoScrollPosition = new Point(0, next);
             boxSelectCurrentContent = FormPointToCardsContent(boxSelectCurrentFormPoint);
             ApplyCardBoxSelection();
-            UpdateBoxSelectionOverlay();
+            DrawBoxSelectionFrame();
         }
 
         private void CancelCardBoxSelection()
         {
+            // Esc/捕获丢失：先擦框，再恢复框选前选中。
+            EraseBoxSelectionFrame();
             if (boxSelectOrigin != null)
                 boxSelectSuppressClickControl = boxSelectOrigin;
             boxSelectSuppressDoubleClickUntil = DateTime.UtcNow.AddMilliseconds(SystemInformation.DoubleClickTime + 100);
@@ -622,7 +665,11 @@ namespace VideoRename
                 foreach (CardControl card in cards)
                 {
                     bool next = boxSelectOriginal.Contains(card);
-                    if (card.Selected != next) card.Selected = next;
+                    if (card.Selected != next)
+                    {
+                        card.Selected = next;
+                        card.Update();
+                    }
                 }
                 UpdateContextButton();
                 UpdateRunButton(refreshStatus: false);
@@ -646,13 +693,14 @@ namespace VideoRename
 
         private void EndCardBoxSelection()
         {
+            // 兜底擦框（各结束路径已先擦过，这里空操作），绝不留残影。
+            EraseBoxSelectionFrame();
             Control origin = boxSelectOrigin;
             boxSelectArmed = false;
             boxSelecting = false;
             boxSelectOrigin = null;
             boxSelectOriginal = null;
             boxSelectScrollTimer.Stop();
-            HideBoxSelectionOverlay();
             if (origin != null && origin.Capture) origin.Capture = false;
         }
 

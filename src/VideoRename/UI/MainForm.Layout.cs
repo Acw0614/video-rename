@@ -38,8 +38,18 @@ namespace VideoRename
             SetupCardBoxSelection();
             base.Resize += delegate
             {
+                // 尺寸变化时先擦 XOR 选框，布局与卡片重排全部完成、
+                // 同步重画后再画回，异步重画不会擦掉新框、不留残影。
+                EraseBoxSelectionFrame();
+                boxSelectLayoutInProgress = true;
                 Relayout();
                 LayoutCards();
+                boxSelectLayoutInProgress = false;
+                if (boxSelecting)
+                {
+                    SyncBoxSelectionRepaint();
+                    DrawBoxSelectionFrame();
+                }
             };
         }
 
@@ -141,7 +151,7 @@ namespace VideoRename
                     pen.DashStyle = DashStyle.Dash;
                     e.Graphics.DrawRectangle(pen, 0, 0, cardsPanel.Width - 1, cardsPanel.Height - 1);
                 }
-                // 选框改由顶层透明覆盖层绘制，盖在卡片之上，不再画在面板层。
+                // 选框用屏幕 DC 的 XOR 虚线框绘制，盖在所有控件之上，不画在面板层。
             };
             base.Controls.Add(cardsPanel);
             overlayTop = new FadeOverlay(top: true)
@@ -397,6 +407,9 @@ namespace VideoRename
 
         private void Relayout()
         {
+            // 布局会移动控件并失效重画；若正框选，先擦 XOR 框，
+            // 画回由 Resize 处理器在 LayoutCards 后统一做。
+            EraseBoxSelectionFrame();
             int w = base.ClientSize.Width;
             int h = base.ClientSize.Height;
 
@@ -456,13 +469,6 @@ namespace VideoRename
             tplBorder.Invalidate();
             overlayTop.Invalidate();
             overlayBottom.Invalidate();
-            if (boxSelectionOverlay != null)
-            {
-                boxSelectionOverlay.Bounds = ClientRectangle;
-                boxSelectionOverlay.BringToFront();
-                if (boxSelecting) UpdateBoxSelectionOverlay();
-                else boxSelectionOverlay.Invalidate();
-            }
         }
 
 
@@ -477,6 +483,9 @@ namespace VideoRename
 
         private void Cards_Scroll(object sender, ScrollEventArgs e)
         {
+            // 框选拖动中滚动（自动滚动或滚轮）先擦 XOR 框，
+            // 本处理器的失效重画才不会擦掉选框像素；末尾再画回。
+            if (boxSelecting) EraseBoxSelectionFrame();
             int num = cardsPanel.VerticalScroll.Maximum - cardsPanel.ClientSize.Height + 1;
             if (num < 0)
             {
@@ -486,6 +495,12 @@ namespace VideoRename
             overlayTop.Level = ((num <= 0) ? 0f : Math.Min(1f, (float)value / 45f));
             overlayBottom.Level = ((num <= 0) ? 0f : Math.Min(1f, (float)(num - value) / 45f));
             cardsPanel.Invalidate();
+            if (boxSelecting && !boxSelectLayoutInProgress)
+            {
+                boxSelectCurrentContent = FormPointToCardsContent(boxSelectCurrentFormPoint);
+                ApplyCardBoxSelection();
+                DrawBoxSelectionFrame();
+            }
         }
 
 
