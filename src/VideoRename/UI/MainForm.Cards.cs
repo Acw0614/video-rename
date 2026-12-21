@@ -19,7 +19,6 @@ namespace VideoRename
         // 这样从标题栏、拖放区、卡片、底栏等任何非按钮处起始都能换算。
         private bool boxSelectArmed;
         private bool boxSelecting;
-        private bool boxSelectAppend;
         private Control boxSelectOrigin;
         private Point boxSelectStartFormPoint;
         private Point boxSelectCurrentFormPoint;
@@ -382,9 +381,8 @@ namespace VideoRename
             boxSelectArmed = true;
             boxSelecting = false;
             boxSelectOrigin = origin;
-            // 现有卡片点击是逐个切换、多张可同时选中，没有 Ctrl 区分；
-            // 框选按惯例：普通拖替换原选中，按住 Ctrl 拖追加。
-            boxSelectAppend = (ModifierKeys & Keys.Control) == Keys.Control;
+            // 框选一律与原选中叠加（用户要求两次框选不互相清掉），
+            // Ctrl 按不按都一样；清选中改点列表空白处。
             boxSelectStartFormPoint = BoxSelectionFormPoint(origin, e);
             boxSelectCurrentFormPoint = boxSelectStartFormPoint;
             boxSelectStartContent = FormPointToCardsContent(boxSelectStartFormPoint);
@@ -430,6 +428,7 @@ namespace VideoRename
                 boxSelectCurrentContent = FormPointToCardsContent(boxSelectCurrentFormPoint);
                 ApplyCardBoxSelection();
                 UpdateContextButton();
+                UpdateRunButton(refreshStatus: false);
                 boxSelectSuppressDoubleClickUntil = DateTime.UtcNow.AddMilliseconds(SystemInformation.DoubleClickTime + 100);
                 EndCardBoxSelection();
                 return;
@@ -443,6 +442,10 @@ namespace VideoRename
             // （未超阈值且在拖放区内松开）才打开，拖动框选不会误弹。
             if (clickOrigin == dropZone && IsFormPointInsideControl(dropZone, releaseFormPoint))
                 OpenImportDialog();
+            // 框选改为叠加后，清选中靠点列表空白背景（卡片间隙/空白区）：
+            // 普通点击不拖动才清，卡片逐个点击切换、拖放区选文件都不受影响。
+            else if (clickOrigin == cardsPanel && IsFormPointInsideControl(cardsPanel, releaseFormPoint))
+                ClearCardSelection();
         }
 
         private bool IsFormPointInsideControl(Control control, Point formPoint)
@@ -495,6 +498,7 @@ namespace VideoRename
         private void ApplyCardBoxSelection()
         {
             Rectangle rect = CardBoxSelectionRect();
+            bool toggled = false;
             foreach (CardControl card in cards)
             {
                 // 卡片 Bounds 是滚动后的客户区位置，换回内容坐标再与框选矩形比。
@@ -502,10 +506,41 @@ namespace VideoRename
                     card.Left - cardsPanel.AutoScrollPosition.X,
                     card.Top - cardsPanel.AutoScrollPosition.Y,
                     card.Width, card.Height);
+                // 一律叠加：拖动中实时高亮就是「原选中 ∪ 当前矩形相交」，
+                // 原选中的蓝色高亮全程保留，不再被第二次框选清掉。
                 bool next = rect.IntersectsWith(cardRect) ||
-                    (boxSelectAppend && boxSelectOriginal.Contains(card));
-                if (card.Selected != next) card.Selected = next;
+                    (boxSelectOriginal != null && boxSelectOriginal.Contains(card));
+                if (card.Selected != next)
+                {
+                    card.Selected = next;
+                    toggled = true;
+                }
             }
+            if (toggled)
+            {
+                // 卡片切换选中会整卡重画，画在共享表面上会擦掉覆盖层选框的像素；
+                // 随即失效覆盖层，让它（WS_EX_TRANSPARENT，排在下层控件之后画）
+                // 在同一轮绘制里把选框补画回来，拖动中选框不消失。
+                boxSelectionOverlay?.Invalidate();
+                UpdateRunButton(refreshStatus: false);
+            }
+        }
+
+        // 清除全部选中：框选叠加后的配套出口，挂在列表空白背景的普通点击上。
+        private void ClearCardSelection()
+        {
+            bool any = false;
+            foreach (CardControl card in cards)
+            {
+                if (card.Selected)
+                {
+                    card.Selected = false;
+                    any = true;
+                }
+            }
+            if (!any) return;
+            UpdateContextButton();
+            UpdateRunButton(refreshStatus: false);
         }
 
         // 内容坐标选区换回窗体客户区坐标，供顶层覆盖层绘制。
@@ -590,6 +625,7 @@ namespace VideoRename
                     if (card.Selected != next) card.Selected = next;
                 }
                 UpdateContextButton();
+                UpdateRunButton(refreshStatus: false);
             }
             ResetOriginCardDragState();
             EndCardBoxSelection();
@@ -620,10 +656,28 @@ namespace VideoRename
             if (origin != null && origin.Capture) origin.Capture = false;
         }
 
-        // 卡片被点击切换选中后回调：维护选中数、刷新底栏上下文按钮文案。
+        // 卡片被点击切换选中后回调：刷新底栏上下文按钮与「开始处理」计数。
         internal void ToggleCardSelected(CardControl card, bool selected)
         {
             UpdateContextButton();
+            UpdateRunButton(refreshStatus: false);
+        }
+
+        // 是否有选中的视频卡片（图片卡不算：只选中封面图时批量仍处理全部视频）。
+        private bool HasSelectedVideos()
+        {
+            return cards.Any(c => c.Selected && !c.Item.isImage);
+        }
+
+        // 底栏批量按钮的统一作用范围：有选中视频只处理选中的，无选中处理全部。
+        // 导出 GIF、开始处理、重置封面共用这一条规则。
+        private List<VideoItem> GetBatchScopeVideos()
+        {
+            bool hasSelection = HasSelectedVideos();
+            return cards
+                .Where(c => !c.Item.isImage && (!hasSelection || c.Selected))
+                .Select(c => c.Item)
+                .ToList();
         }
 
         // 右击合并时取所有选中卡片的视频路径（图片不能参与合并；无选中返回空列表）。
@@ -728,11 +782,21 @@ namespace VideoRename
         }
 
 
-        private void UpdateRunButton()
+        // 「开始处理」计数随作用范围变：有选中显示选中数，无选中显示全部视频数。
+        // refreshStatus=false 供选中变化时调用，只刷按钮不抢状态栏文案。
+        private void UpdateRunButton(bool refreshStatus = true)
         {
-            int num = items.Count((VideoItem it) => !it.isImage);
-            btnRun.Text = ((num == 0) ? "开始处理" : $"开始处理 {num} 个视频");
-            if (items.Any((VideoItem it) => !it.isImage && it.status == "待处理"))
+            int num = GetBatchScopeVideos().Count;
+            string text = ((num == 0) ? "开始处理" : $"开始处理 {num} 个视频");
+            if (btnRun.Text != text) btnRun.Text = text;
+            if (tt != null)
+            {
+                string tip = HasSelectedVideos()
+                    ? $"开始处理：只重命名选中的 {num} 个视频并写入封面"
+                    : "开始处理：重命名所有视频并写入封面";
+                if (tt.GetToolTip(btnRun) != tip) tt.SetToolTip(btnRun, tip);
+            }
+            if (refreshStatus && items.Any((VideoItem it) => !it.isImage && it.status == "待处理"))
             {
                 SetStatus("就绪", Theme.Dim);
             }
@@ -780,6 +844,8 @@ namespace VideoRename
                     btnRun.Text = (running ? "处理中..." : text);
                     btnRestoreCover.Enabled = !running;
                     btnExportGif.Enabled = !running;
+                    // 跑完恢复带计数的文案（选中几个显示几个），别停在光秃秃的「开始处理」。
+                    if (!running) UpdateRunButton(refreshStatus: false);
                 });
             }
             catch (Exception buttonEx)

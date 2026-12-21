@@ -23,7 +23,10 @@ namespace VideoRename
 
         private void RunAll()
         {
-            List<VideoItem> videos = items.Where((VideoItem it) => !it.isImage).ToList();
+            // 作用范围与导出 GIF 一致：有选中视频只处理选中的，无选中处理全部。
+            List<VideoItem> allVideos = items.Where((VideoItem it) => !it.isImage).ToList();
+            List<VideoItem> videos = GetBatchScopeVideos();
+            bool scopedToSelection = videos.Count != allVideos.Count;
             if (videos.Count == 0)
             {
                 SetStatus("没有视频文件", Theme.Err);
@@ -44,7 +47,8 @@ namespace VideoRename
             string template = tplBox.Template;
             SaveConfig();
             SetRunButtonState(running: true);
-            SetStatus(coverMode ? "正在替换封面并重命名…" : "正在重命名…", Theme.Text);
+            string scopeNote = scopedToSelection ? $"选中的 {videos.Count} 个视频" : $"{videos.Count} 个视频";
+            SetStatus(coverMode ? $"正在替换封面并重命名{scopeNote}…" : $"正在重命名{scopeNote}…", Theme.Text);
             _ = Task.Run(() =>
             {
                 int num = 0;
@@ -61,7 +65,12 @@ namespace VideoRename
                     string text = "";
                     if (coverMode)
                     {
-                        string text2 = ((images.Count == 1) ? images[0] : ((images.Count == videos.Count) ? images[i] : null));
+                        // 封面配对：一张图给全部；图数等于全部视频数时按原列表位置一一对应
+                        // （只处理选中子集时也不能错位）；图数等于本批视频数时按本批顺序对应。
+                        string text2 = images.Count == 1 ? images[0]
+                            : images.Count == allVideos.Count ? images[allVideos.IndexOf(v)]
+                            : images.Count == videos.Count ? images[i]
+                            : null;
                         lock (_movedSidecarsLock) { text2 = SidecarFiles.ResolvePath(movedSidecars, text2); }
                         if (text2 == null)
                         {
@@ -263,7 +272,8 @@ namespace VideoRename
 
         private void RestoreAllCovers()
         {
-            List<VideoItem> videos = items.Where((VideoItem it) => !it.isImage).ToList();
+            // 作用范围与开始处理/导出 GIF 一致：有选中只重置选中，无选中全部。
+            List<VideoItem> videos = GetBatchScopeVideos();
             if (videos.Count == 0)
             {
                 SetStatus("没有视频文件", Theme.Err);
@@ -278,7 +288,7 @@ namespace VideoRename
             }
 
             SetRunButtonState(running: true);
-            SetStatus("正在重置所有视频封面…", Theme.Text);
+            SetStatus(HasSelectedVideos() ? $"正在重置选中的 {videos.Count} 个视频封面…" : "正在重置所有视频封面…", Theme.Text);
 
             _ = Task.Run(() =>
             {
