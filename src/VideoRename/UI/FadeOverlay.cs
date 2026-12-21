@@ -21,6 +21,18 @@ namespace VideoRename
             get { CreateParams cp = base.CreateParams; cp.ExStyle |= 32; return cp; }
         }
 
+        protected override void WndProc(ref Message m)
+        {
+            // 纯视觉渐变层：鼠标命中穿透到下面的卡片/列表，
+            // 否则列表上下各 36px 会成为点不中、也起不了框选的死区。
+            if (m.Msg == 0x0084) // WM_NCHITTEST
+            {
+                m.Result = (System.IntPtr)(-1); // HTTRANSPARENT
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
         public FadeOverlay(bool top)
         {
             this.top = top;

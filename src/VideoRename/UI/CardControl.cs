@@ -51,7 +51,12 @@ namespace VideoRename
                 BackColor = Color.FromArgb(32, 32, 32)
             };
             thumb.Paint += Thumb_Paint;
-            thumb.Click += delegate { cardControl.Play(owner); };
+            thumb.Click += delegate
+            {
+                // 从缩略图拖动框选后松开不应误播；普通点击照常播放。
+                if (owner.ConsumeBoxSelectClickSuppression(thumb)) return;
+                cardControl.Play(owner);
+            };
             // 图片点缩略图没有动作，别用手型/播放提示骗人
             thumb.Cursor = item.isImage ? Cursors.Default : Cursors.Hand;
             base.Controls.Add(thumb);
@@ -184,6 +189,9 @@ namespace VideoRename
             if (dragArmed)
             {
                 dragArmed = false;
+                // 从卡片拖动框选后松开不应再切换这张卡的选中状态。
+                if (owner.ConsumeBoxSelectClickSuppression(sender as Control))
+                    return;
                 if (!dragMoved)
                 {
                     // 纯点击：切换选中，交给 MainForm 汇总状态
@@ -192,6 +200,12 @@ namespace VideoRename
                     owner.ToggleCardSelected(this, next);
                 }
             }
+        }
+
+        internal void ResetMouseDragState()
+        {
+            dragArmed = false;
+            dragMoved = false;
         }
 
         // 右击直接合并。只认视频卡片；不足两个时右击什么都不发生

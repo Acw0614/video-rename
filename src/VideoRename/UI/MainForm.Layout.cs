@@ -34,6 +34,8 @@ namespace VideoRename
             BuildToolbar();
             BuildBottomBar();
             SetupTooltips();
+            // 静态控件都建好后再递归挂全窗口框选；动态卡片在 LayoutCards 里补挂。
+            SetupCardBoxSelection();
             base.Resize += delegate
             {
                 Relayout();
@@ -50,7 +52,7 @@ namespace VideoRename
                 Height = 64,
                 BackColor = Theme.Panel
             };
-            header.MouseDown += TitleBar_MouseDown;
+            // 标题栏普通拖动用于全窗口框选；Shift+拖动移动窗口在框选 MouseDown 里处理。
             // 双击标题栏切换最大化/还原（无边框窗体默认没有这个行为，得自己加）。
             header.DoubleClick += TitleBar_DoubleClick;
             logo = new Label
@@ -63,7 +65,6 @@ namespace VideoRename
                 ForeColor = Theme.Title,
                 Location = new Point(24, 13)
             };
-            logo.MouseDown += TitleBar_MouseDown;
             logo.DoubleClick += TitleBar_DoubleClick;
             sub = new Label
             {
@@ -73,7 +74,6 @@ namespace VideoRename
                 ForeColor = Theme.Dim,
                 Location = new Point(24, 44)
             };
-            sub.MouseDown += TitleBar_MouseDown;
             sub.DoubleClick += TitleBar_DoubleClick;
             btnMin = new DotButton("min");
             btnMin.Click += delegate
@@ -120,10 +120,8 @@ namespace VideoRename
                 dropZone.Invalidate();
             };
             dropZone.DragDrop += DropZone_DragDrop;
-            dropZone.MouseDown += delegate
-            {
-                OpenImportDialog();
-            };
+            // 点击打开选文件改由框选逻辑在 MouseUp 确认普通点击后触发，
+            // 否则从拖放区拖动框选会在按下瞬间误弹文件对话框。
             base.Controls.Add(dropZone);
             cardsPanel = new SmoothScrollPanel
            {
@@ -136,7 +134,6 @@ namespace VideoRename
             cardsPanel.AllowDrop = true;
             cardsPanel.DragEnter += DropZone_DragEnter;
             cardsPanel.DragDrop += DropZone_DragDrop;
-            SetupCardBoxSelection();
             cardsPanel.Paint += delegate(object s, PaintEventArgs e)
             {
                 using (Pen pen = new Pen(Theme.Dark ? Color.FromArgb(255, 120, 120, 120) : Color.FromArgb(255, 180, 180, 180), 1.4f))
@@ -144,7 +141,7 @@ namespace VideoRename
                     pen.DashStyle = DashStyle.Dash;
                     e.Graphics.DrawRectangle(pen, 0, 0, cardsPanel.Width - 1, cardsPanel.Height - 1);
                 }
-                DrawCardBoxSelection(e.Graphics);
+                // 选框改由顶层透明覆盖层绘制，盖在卡片之上，不再画在面板层。
             };
             base.Controls.Add(cardsPanel);
             overlayTop = new FadeOverlay(top: true)
@@ -326,6 +323,7 @@ namespace VideoRename
             };
             sponsorBtn.Click += delegate
             {
+                if (ConsumeBoxSelectClickSuppression(sponsorBtn)) return;
                 ShowSponsor();
             };
             helpBtn = new Label
@@ -347,6 +345,7 @@ namespace VideoRename
             };
             helpBtn.Click += delegate
             {
+                if (ConsumeBoxSelectClickSuppression(helpBtn)) return;
                 ShowHelp();
             };
             statusLabel = new Label
@@ -455,21 +454,21 @@ namespace VideoRename
             tplBorder.Invalidate();
             overlayTop.Invalidate();
             overlayBottom.Invalidate();
-        }
-
-
-        private void TitleBar_MouseDown(object sender, MouseEventArgs e)
-        {
-            if (e.Button == MouseButtons.Left)
+            if (boxSelectionOverlay != null)
             {
-                ReleaseCapture();
-                SendMessage(base.Handle, 161, (IntPtr)2, IntPtr.Zero);
+                boxSelectionOverlay.Bounds = ClientRectangle;
+                boxSelectionOverlay.BringToFront();
+                if (boxSelecting) UpdateBoxSelectionOverlay();
+                else boxSelectionOverlay.Invalidate();
             }
         }
 
+
         // 双击标题栏：最大化/还原来回切（和右上角那个最大化圆点同一个动作）。
+        // 刚结束一次框选拖动时抑制，避免拖完紧接着的点击被误判成双击。
         private void TitleBar_DoubleClick(object sender, EventArgs e)
         {
+            if (ShouldSuppressBoxSelectDoubleClick()) return;
             base.WindowState = ((base.WindowState != FormWindowState.Maximized) ? FormWindowState.Maximized : FormWindowState.Normal);
         }
 

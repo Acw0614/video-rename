@@ -13,15 +13,30 @@ namespace VideoRename
 {
     internal partial class MainForm : Form
     {
-        // 视频列表框选状态。坐标统一存「内容坐标」（客户区坐标 - AutoScrollPosition，
-        // AutoScrollPosition 滚动后为负值），这样自动滚动时矩形和卡片位置都不会漂。
+        // 全窗口框选状态。选区锚点存 cardsPanel「内容坐标」
+        // （面板客户区坐标 - AutoScrollPosition，滚动后 AutoScrollPosition 为负值），
+        // 自动滚动时已选范围不会漂；鼠标位置另存窗体客户区坐标，
+        // 这样从标题栏、拖放区、卡片、底栏等任何非按钮处起始都能换算。
         private bool boxSelectArmed;
         private bool boxSelecting;
         private bool boxSelectAppend;
+        private Control boxSelectOrigin;
+        private Point boxSelectStartFormPoint;
+        private Point boxSelectCurrentFormPoint;
         private Point boxSelectStartContent;
         private Point boxSelectCurrentContent;
-        private Point boxSelectLastClient;
         private HashSet<CardControl> boxSelectOriginal;
+        private readonly HashSet<Control> boxSelectHookedControls = new HashSet<Control>();
+        private BoxSelectionOverlay boxSelectionOverlay;
+
+        // 拖动超过阈值后，本次松开不应再触发起点控件的普通点击
+        // （卡片切换、缩略图播放、赞助/帮助）。标志在跨过阈值时就置位，
+        // 因为卡片的 MouseUp 处理器订阅得比框选处理器早、会先运行；
+        // 点击处理器用 ConsumeBoxSelectClickSuppression 消费它，
+        // 下一次 MouseDown 也会清掉，避免误伤后续真正的点击。
+        private Control boxSelectSuppressClickControl;
+        private DateTime boxSelectSuppressDoubleClickUntil = DateTime.MinValue;
+
         private readonly System.Windows.Forms.Timer boxSelectScrollTimer =
             new System.Windows.Forms.Timer { Interval = 30 };
 
@@ -259,79 +274,208 @@ namespace VideoRename
         }
 
 
-        // 空白处左键拖动框选。卡片本身吃掉自己的鼠标事件，所以挂在 cardsPanel 上的
-        // MouseDown 只会从空白/间隙触发，不影响卡片点击、右击合并和文件拖放导入
-        // （外部拖放走 OLE DragDrop，不经过这里的 MouseDown）。
+        // 全窗口左键拖动框选：除按钮和模板输入区外，标题栏、拖放区、卡片、
+        // 列表空白、底部栏背景、状态栏等都能按下起始。移动不超过阈值时
+        // 原有点击行为照常（卡片切换、缩略图播放、拖放区选文件、赞助/帮助）；
+        // 超过阈值进入框选，并抑制这次松开本应触发的点击。
+        // 外部文件拖放走 OLE DragDrop，不经过这里的 MouseDown，不受影响。
         private void SetupCardBoxSelection()
         {
-            cardsPanel.MouseDown += CardsPanel_MouseDown;
-            cardsPanel.MouseMove += CardsPanel_MouseMove;
-            cardsPanel.MouseUp += CardsPanel_MouseUp;
-            cardsPanel.MouseCaptureChanged += delegate
+            boxSelectionOverlay = new BoxSelectionOverlay
             {
-                // 捕获被系统收走（切窗口等）时按 Esc 同等处理，恢复框选前选中。
-                if (boxSelecting && !cardsPanel.Capture) CancelCardBoxSelection();
-                else if (boxSelectArmed && !cardsPanel.Capture) boxSelectArmed = false;
+                // 不用 Dock.Fill：标题栏/底栏也是 Dock 控件，填充范围会受停靠顺序影响；
+                // 覆盖层必须严格铺满窗体客户区，矩形坐标才与窗体坐标一致。
+                Bounds = ClientRectangle,
+                Anchor = AnchorStyles.Top | AnchorStyles.Bottom |
+                    AnchorStyles.Left | AnchorStyles.Right
             };
+            Controls.Add(boxSelectionOverlay);
+            boxSelectionOverlay.BringToFront();
+
+            HookBoxSelection(this);
             boxSelectScrollTimer.Tick += delegate { AutoScrollCardBoxSelection(); };
         }
 
-        private Point CardsPanelToContent(Point client)
+        // 递归挂框选起始逻辑。动态添加的卡片在 LayoutCards 里调用本方法；
+        // HashSet 保证同一控件重复布局/重新加入面板时不重复订阅。
+        private void HookBoxSelection(Control root)
         {
-            return new Point(
-                client.X - cardsPanel.AutoScrollPosition.X,
-                client.Y - cardsPanel.AutoScrollPosition.Y);
+            if (root == null) return;
+            if (!IsBoxSelectionExcluded(root) && boxSelectHookedControls.Add(root))
+            {
+                root.MouseDown += BoxSelection_MouseDown;
+                root.MouseMove += BoxSelection_MouseMove;
+                root.MouseUp += BoxSelection_MouseUp;
+                root.MouseCaptureChanged += BoxSelection_MouseCaptureChanged;
+            }
+            foreach (Control child in root.Controls)
+                HookBoxSelection(child);
         }
 
-        private void CardsPanel_MouseDown(object sender, MouseEventArgs e)
+        // 卡片被移除/清空后不再被列表引用；从跟踪集合摘掉，避免集合长期持有它们。
+        // 事件订阅留在卡片对象上随对象一起回收，不影响仍在列表中的卡片。
+        private void ForgetBoxSelectionHooks(Control root)
+        {
+            if (root == null) return;
+            boxSelectHookedControls.Remove(root);
+            foreach (Control child in root.Controls)
+                ForgetBoxSelectionHooks(child);
+        }
+
+        private bool IsBoxSelectionExcluded(Control control)
+        {
+            // 按钮（含自绘 DotButton/GhostButton，如卡片上的选帧封面/剪辑、
+            // 底栏各按钮、标题栏圆点）保持纯点击；模板编辑器是文本输入区，
+            // 保留它自己的选词/拖字段行为。赞助/帮助是 Label，纳入框选范围，
+            // 靠点击抑制保证普通点击仍打开对应窗口、拖动则框选。
+            return control == boxSelectionOverlay ||
+                control is Button ||
+                control is GhostButton ||
+                control is DotButton ||
+                control is TemplateEditor ||
+                control is TextBoxBase ||
+                control is ComboBox ||
+                control is ListBox ||
+                control is TrackBar ||
+                control is NumericUpDown ||
+                control is DateTimePicker ||
+                control is MonthCalendar ||
+                control is ScrollBar;
+        }
+
+        private Point BoxSelectionFormPoint(Control sender, MouseEventArgs e)
+        {
+            return PointToClient(sender.PointToScreen(e.Location));
+        }
+
+        private Point FormPointToCardsContent(Point formPoint)
+        {
+            return new Point(
+                formPoint.X - cardsPanel.Left - cardsPanel.AutoScrollPosition.X,
+                formPoint.Y - cardsPanel.Top - cardsPanel.AutoScrollPosition.Y);
+        }
+
+        private bool IsTitleBarControl(Control control)
+        {
+            return control == header || control == logo || control == sub;
+        }
+
+        private void BoxSelection_MouseDown(object sender, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
+            var origin = sender as Control;
+            if (origin == null) return;
+
+            // 新的一次按下开始，旧的点击抑制作废（它只应挡住上一次拖动的松开）。
+            boxSelectSuppressClickControl = null;
+
+            // 标题栏普通拖动已让位给全窗口框选；保留 Shift+拖动标题栏移动窗口，
+            // 否则无边框窗体将无处可拖。双击标题栏最大化/还原不变。
+            if (IsTitleBarControl(origin) &&
+                (ModifierKeys & Keys.Shift) == Keys.Shift)
+            {
+                ReleaseCapture();
+                SendMessage(Handle, 161, (IntPtr)2, IntPtr.Zero);
+                return;
+            }
+
             boxSelectArmed = true;
             boxSelecting = false;
+            boxSelectOrigin = origin;
             // 现有卡片点击是逐个切换、多张可同时选中，没有 Ctrl 区分；
             // 框选按惯例：普通拖替换原选中，按住 Ctrl 拖追加。
             boxSelectAppend = (ModifierKeys & Keys.Control) == Keys.Control;
-            boxSelectLastClient = e.Location;
-            boxSelectStartContent = CardsPanelToContent(e.Location);
+            boxSelectStartFormPoint = BoxSelectionFormPoint(origin, e);
+            boxSelectCurrentFormPoint = boxSelectStartFormPoint;
+            boxSelectStartContent = FormPointToCardsContent(boxSelectStartFormPoint);
             boxSelectCurrentContent = boxSelectStartContent;
             boxSelectOriginal = new HashSet<CardControl>(cards.Where(c => c.Selected));
-            cardsPanel.Capture = true;
+            origin.Capture = true;
         }
 
-        private void CardsPanel_MouseMove(object sender, MouseEventArgs e)
+        private void BoxSelection_MouseMove(object sender, MouseEventArgs e)
         {
             if (!boxSelectArmed || e.Button != MouseButtons.Left) return;
-            boxSelectLastClient = e.Location;
+            var origin = sender as Control;
+            if (origin == null) return;
+
+            boxSelectCurrentFormPoint = BoxSelectionFormPoint(origin, e);
             if (!boxSelecting)
             {
-                // 与卡片拖动同一阈值：移动太小算普通点击，空白处点击原行为是无动作，保持不变。
-                if (Math.Abs(e.X - (boxSelectStartContent.X + cardsPanel.AutoScrollPosition.X)) +
-                    Math.Abs(e.Y - (boxSelectStartContent.Y + cardsPanel.AutoScrollPosition.Y)) <= 6)
+                // 与卡片拖动同一阈值：移动太小算普通点击，原行为保持不变。
+                if (Math.Abs(boxSelectCurrentFormPoint.X - boxSelectStartFormPoint.X) +
+                    Math.Abs(boxSelectCurrentFormPoint.Y - boxSelectStartFormPoint.Y) <= 6)
                     return;
                 boxSelecting = true;
+                // 跨过阈值立刻置抑制标志：卡片 MouseUp 等处理器订阅更早、
+                // 松开时会先于框选 MouseUp 运行，必须在那之前就挡住。
+                boxSelectSuppressClickControl = boxSelectOrigin;
+                ShowBoxSelectionOverlay();
                 boxSelectScrollTimer.Start();
             }
-            boxSelectCurrentContent = CardsPanelToContent(e.Location);
+            boxSelectCurrentContent = FormPointToCardsContent(boxSelectCurrentFormPoint);
             ApplyCardBoxSelection();
-            cardsPanel.Invalidate();
+            UpdateBoxSelectionOverlay();
         }
 
-        private void CardsPanel_MouseUp(object sender, MouseEventArgs e)
+        private void BoxSelection_MouseUp(object sender, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left || !boxSelectArmed) return;
+            var origin = sender as Control;
+            if (origin == null) return;
+
+            boxSelectCurrentFormPoint = BoxSelectionFormPoint(origin, e);
             if (boxSelecting)
             {
-                boxSelectLastClient = e.Location;
-                boxSelectCurrentContent = CardsPanelToContent(e.Location);
+                boxSelectCurrentContent = FormPointToCardsContent(boxSelectCurrentFormPoint);
                 ApplyCardBoxSelection();
                 UpdateContextButton();
+                boxSelectSuppressDoubleClickUntil = DateTime.UtcNow.AddMilliseconds(SystemInformation.DoubleClickTime + 100);
+                EndCardBoxSelection();
+                return;
             }
+
+            Control clickOrigin = boxSelectOrigin;
+            Point releaseFormPoint = boxSelectCurrentFormPoint;
             EndCardBoxSelection();
+
+            // 拖放区原来在 MouseDown 就打开选文件；改到确认是普通点击
+            // （未超阈值且在拖放区内松开）才打开，拖动框选不会误弹。
+            if (clickOrigin == dropZone && IsFormPointInsideControl(dropZone, releaseFormPoint))
+                OpenImportDialog();
+        }
+
+        private bool IsFormPointInsideControl(Control control, Point formPoint)
+        {
+            Point local = control.PointToClient(PointToScreen(formPoint));
+            return control.ClientRectangle.Contains(local);
+        }
+
+        private void BoxSelection_MouseCaptureChanged(object sender, EventArgs e)
+        {
+            var origin = sender as Control;
+            if (!boxSelectArmed || origin == null || origin != boxSelectOrigin) return;
+            // 捕获被系统收走（切窗口等）时按 Esc 同等处理，恢复框选前选中。
+            if (!origin.Capture)
+                CancelCardBoxSelection();
+        }
+
+        internal bool ConsumeBoxSelectClickSuppression(Control control)
+        {
+            if (control == null || boxSelectSuppressClickControl != control)
+                return false;
+            boxSelectSuppressClickControl = null;
+            return true;
+        }
+
+        internal bool ShouldSuppressBoxSelectDoubleClick()
+        {
+            return DateTime.UtcNow < boxSelectSuppressDoubleClickUntil;
         }
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
-            if (boxSelecting && keyData == Keys.Escape)
+            if ((boxSelecting || boxSelectArmed) && keyData == Keys.Escape)
             {
                 CancelCardBoxSelection();
                 return true;
@@ -364,29 +508,63 @@ namespace VideoRename
             }
         }
 
-        private void DrawCardBoxSelection(Graphics g)
+        // 内容坐标选区换回窗体客户区坐标，供顶层覆盖层绘制。
+        // 自动滚动时锚点随内容移动，矩形与实际选中范围保持一致。
+        private Rectangle CardBoxSelectionFormRect()
         {
-            if (!boxSelecting) return;
             Rectangle rect = CardBoxSelectionRect();
-            rect.Offset(cardsPanel.AutoScrollPosition);
-            rect.Intersect(cardsPanel.ClientRectangle);
-            if (rect.Width <= 0 || rect.Height <= 0) return;
-            using (var fill = new SolidBrush(Color.FromArgb(48, Theme.Accent)))
-                g.FillRectangle(fill, rect);
-            using (var pen = new Pen(Theme.Accent, 1.5f))
-                g.DrawRectangle(pen, rect.X, rect.Y, rect.Width - 1, rect.Height - 1);
+            rect.Offset(
+                cardsPanel.Left + cardsPanel.AutoScrollPosition.X,
+                cardsPanel.Top + cardsPanel.AutoScrollPosition.Y);
+            rect.Intersect(ClientRectangle);
+            return rect;
         }
 
-        // 框选拖到上下边缘时自动滚动，鼠标停在边缘也能持续滚。
+        private void ShowBoxSelectionOverlay()
+        {
+            if (boxSelectionOverlay == null) return;
+            boxSelectionOverlay.SelectionRectangle = CardBoxSelectionFormRect();
+            boxSelectionOverlay.Visible = true;
+            boxSelectionOverlay.BringToFront();
+            UpdateBoxSelectionOverlay();
+        }
+
+        private void UpdateBoxSelectionOverlay()
+        {
+            if (boxSelectionOverlay == null || !boxSelecting) return;
+            Rectangle oldRect = boxSelectionOverlay.SelectionRectangle;
+            Rectangle newRect = CardBoxSelectionFormRect();
+            boxSelectionOverlay.SelectionRectangle = newRect;
+            // 透明覆盖层下方的卡片必须先重画，半透明填充才不会留下残影；
+            // 只失效新旧矩形并集并带子控件，避免整窗重绘闪烁。
+            Rectangle dirty = Rectangle.Union(oldRect, newRect);
+            if (dirty.Width > 0 && dirty.Height > 0)
+                Invalidate(dirty, true);
+            boxSelectionOverlay.Invalidate();
+        }
+
+        private void HideBoxSelectionOverlay()
+        {
+            if (boxSelectionOverlay == null || !boxSelectionOverlay.Visible) return;
+            Rectangle oldRect = boxSelectionOverlay.SelectionRectangle;
+            boxSelectionOverlay.Visible = false;
+            boxSelectionOverlay.SelectionRectangle = Rectangle.Empty;
+            if (oldRect.Width > 0 && oldRect.Height > 0)
+                Invalidate(oldRect, true);
+        }
+
+        // 框选拖到列表上下边缘时自动滚动，鼠标停在边缘（或列表外上下方）
+        // 也能持续滚；速度封顶，避免从标题栏/底栏起始时一帧滚过头。
         private void AutoScrollCardBoxSelection()
         {
             if (!boxSelecting) return;
             const int edge = 28;
+            int panelClientY = boxSelectCurrentFormPoint.Y - cardsPanel.Top;
             int delta = 0;
-            if (boxSelectLastClient.Y < edge)
-                delta = -Math.Max(4, (edge - boxSelectLastClient.Y) / 2);
-            else if (boxSelectLastClient.Y > cardsPanel.ClientSize.Height - edge)
-                delta = Math.Max(4, (boxSelectLastClient.Y - (cardsPanel.ClientSize.Height - edge)) / 2);
+            if (panelClientY < edge)
+                delta = -Math.Min(28, Math.Max(4, (edge - panelClientY) / 2));
+            else if (panelClientY > cardsPanel.ClientSize.Height - edge)
+                delta = Math.Min(28, Math.Max(4, (panelClientY - (cardsPanel.ClientSize.Height - edge)) / 2));
             if (delta == 0) return;
 
             int maxScroll = Math.Max(0, cardsPanel.AutoScrollMinSize.Height - cardsPanel.ClientSize.Height);
@@ -394,13 +572,16 @@ namespace VideoRename
             int next = Math.Max(0, Math.Min(maxScroll, current + delta));
             if (next == current) return;
             cardsPanel.AutoScrollPosition = new Point(0, next);
-            boxSelectCurrentContent = CardsPanelToContent(boxSelectLastClient);
+            boxSelectCurrentContent = FormPointToCardsContent(boxSelectCurrentFormPoint);
             ApplyCardBoxSelection();
-            cardsPanel.Invalidate();
+            UpdateBoxSelectionOverlay();
         }
 
         private void CancelCardBoxSelection()
         {
+            if (boxSelectOrigin != null)
+                boxSelectSuppressClickControl = boxSelectOrigin;
+            boxSelectSuppressDoubleClickUntil = DateTime.UtcNow.AddMilliseconds(SystemInformation.DoubleClickTime + 100);
             if (boxSelectOriginal != null)
             {
                 foreach (CardControl card in cards)
@@ -410,17 +591,33 @@ namespace VideoRename
                 }
                 UpdateContextButton();
             }
+            ResetOriginCardDragState();
             EndCardBoxSelection();
+        }
+
+        private void ResetOriginCardDragState()
+        {
+            for (Control c = boxSelectOrigin; c != null; c = c.Parent)
+            {
+                var card = c as CardControl;
+                if (card != null)
+                {
+                    card.ResetMouseDragState();
+                    return;
+                }
+            }
         }
 
         private void EndCardBoxSelection()
         {
+            Control origin = boxSelectOrigin;
             boxSelectArmed = false;
             boxSelecting = false;
+            boxSelectOrigin = null;
             boxSelectOriginal = null;
             boxSelectScrollTimer.Stop();
-            if (cardsPanel.Capture) cardsPanel.Capture = false;
-            cardsPanel.Invalidate();
+            HideBoxSelectionOverlay();
+            if (origin != null && origin.Capture) origin.Capture = false;
         }
 
         // 卡片被点击切换选中后回调：维护选中数、刷新底栏上下文按钮文案。
@@ -464,6 +661,7 @@ namespace VideoRename
                 items.Remove(card.Item);
                 cards.Remove(card);
                 cardsPanel.Controls.Remove(card);
+                ForgetBoxSelectionHooks(card);
             }
             LayoutCards();
             UpdateRunButton();
@@ -482,6 +680,8 @@ namespace VideoRename
             ProcessTracker.KillAllTracked();
             cardsPanel.SuspendLayout();
             cardsPanel.Controls.Clear();
+            foreach (CardControl card in cards)
+                ForgetBoxSelectionHooks(card);
             cards.Clear();
             items.Clear();
             cardsPanel.ResumeLayout(true);
@@ -517,6 +717,8 @@ namespace VideoRename
                 int row = i / columns;
                 CardControl card = cards[i];
                 card.SetBounds(x0 + col * (cardWidth + gap), row * 112, cardWidth, 100);
+                // 新导入的卡片也要能从卡片本身起始框选；重复布局不会重复订阅。
+                HookBoxSelection(card);
                 cardsPanel.Controls.Add(card);
             }
             int totalH = rows <= 0 ? 0 : (rows - 1) * 112 + 100 + 4;
