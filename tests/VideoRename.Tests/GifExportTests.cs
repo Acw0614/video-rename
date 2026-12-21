@@ -139,6 +139,13 @@ namespace VideoRename.Tests
             Assert.Contains("palettegen=max_colors=256", args);
             Assert.Contains("paletteuse", args);
             Assert.Contains("-loop 0", args);
+
+            // -t 必须在 -i 之前：放输出侧只截断输出、不限制解码量，ffmpeg 会把
+            // -ss 之后的整部片子喂进调色板链（AV1 源实测 273 秒 vs 2.9 秒）。
+            int tIdx = args.IndexOf("-t ", StringComparison.Ordinal);
+            int iIdx = args.IndexOf(" -i ", StringComparison.Ordinal);
+            Assert.True(tIdx >= 0 && iIdx >= 0);
+            Assert.True(tIdx < iIdx, "-t 必须放在 -i 之前（输入侧），否则会喂全片进滤镜链");
         }
     }
 }

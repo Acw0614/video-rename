@@ -425,10 +425,15 @@ namespace VideoRename.Tests
                 Assert.Contains("-loop 0", args);
                 Assert.DoesNotContain(" -to ", args);
                 Match mSs = Regex.Match(args, @"-ss ([0-9.]+)");
-                Match mT = Regex.Match(args, @" -t ([0-9.]+)");
+                Match mT = Regex.Match(args, @"-t ([0-9.]+)");
                 Assert.True(mSs.Success && mT.Success);
                 Assert.Equal(start, double.Parse(mSs.Groups[1].Value, CultureInfo.InvariantCulture), 6);
                 Assert.Equal(dur, double.Parse(mT.Groups[1].Value, CultureInfo.InvariantCulture), 6);
+
+                // 不变量：-t 必须在 -i 之前（输入侧），否则滤镜链会吃掉整部片子。
+                int tIdx = args.IndexOf("-t ", StringComparison.Ordinal);
+                int iIdx = args.IndexOf(" -i ", StringComparison.Ordinal);
+                Assert.True(tIdx >= 0 && iIdx >= 0 && tIdx < iIdx);
             }
         }
 

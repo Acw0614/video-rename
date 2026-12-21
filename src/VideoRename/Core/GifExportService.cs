@@ -270,6 +270,12 @@ namespace VideoRename
         /// -threads 2 必须加：默认帧线程解码会缓冲大量全分辨率帧，4K 源实测
         /// 单个 ffmpeg 吃 1.9GB 内存，限 2 线程降到 0.27GB 且速度不变；
         /// 批量并行时不加这个限制会把机器内存吃爆、整机卡顿换页。
+        ///
+        /// ⚠️ -t 必须在 -i 之前（输入侧）：放在输出侧只截断输出、不限制解码量，
+        /// ffmpeg 会把 -ss 之后的整部片子喂进调色板链。实测 AV1 源（2560x1440
+        /// libaom-av1）导出 3 秒 GIF：输出侧 -t 要 273 秒，输入侧 -t 只要 2.9 秒，
+        /// 慢约 94 倍；而且慢到会撞上 3 分钟超时，整批导出直接失败。
+        /// 两种写法产出的 GIF 帧数一致（12fps×3s=36 帧、时长 3.000s）。
         /// </summary>
         internal static string BuildArgs(string video, double start, double duration, LadderStep step, string outputPath)
         {
@@ -281,7 +287,7 @@ namespace VideoRename
                 "[b][p]paletteuse=dither=bayer:bayer_scale=5",
                 step.Fps, step.Width, step.Colors);
             return string.Format(CultureInfo.InvariantCulture,
-                "-hide_banner -loglevel error -y -threads 2 -ss {0} -i \"{1}\" -t {2} -filter_complex \"{3}\" -loop 0 \"{4}\"",
+                "-hide_banner -loglevel error -y -threads 2 -ss {0} -t {2} -i \"{1}\" -filter_complex \"{3}\" -loop 0 \"{4}\"",
                 s, video, d, filter, outputPath);
         }
 
