@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using VideoRename;
 using Xunit;
 
@@ -72,15 +73,17 @@ namespace VideoRename.Tests
                     new Bookmark.Entry(30000, "B*0*t"),
                 });
 
-                var all = GifExportService.PlanJobs(new[] { video }, "");
-                Assert.Equal(3, all.Count);
+                var all = GifExportService.PlanJobs(new[] { video }, "", Path.Combine(dir, "gif"));
+                Assert.Equal(3, all.Jobs.Count);
+                Assert.Equal(0, all.SkippedExistingCount);
 
-                var onlyA = GifExportService.PlanJobs(new[] { video }, "A");
-                Assert.Equal(2, onlyA.Count);
-                Assert.Equal(Path.Combine(dir, "gif", "03_A.gif"), onlyA[0].OutputPath);
-                // 同名第二个加序号，不覆盖
-                Assert.Equal(Path.Combine(dir, "gif", "03_A (2).gif"), onlyA[1].OutputPath);
-                Assert.Equal(10.0, onlyA[0].MarkSeconds);
+                var onlyA = GifExportService.PlanJobs(new[] { video }, "A", Path.Combine(dir, "gif"));
+                Assert.Equal(2, onlyA.Jobs.Count);
+                Assert.Equal(0, onlyA.SkippedExistingCount);
+                Assert.Equal(Path.Combine(dir, "gif", "03_A.gif"), onlyA.Jobs[0].OutputPath);
+                // 同批同名第二个加序号，两个都要导出
+                Assert.Equal(Path.Combine(dir, "gif", "03_A (2).gif"), onlyA.Jobs[1].OutputPath);
+                Assert.Equal(10.0, onlyA.Jobs[0].MarkSeconds);
             }
             finally
             {
@@ -97,7 +100,168 @@ namespace VideoRename.Tests
             {
                 string video = Path.Combine(dir, "01.mp4");
                 File.WriteAllBytes(video, new byte[] { 1 });
-                Assert.Empty(GifExportService.PlanJobs(new[] { video }, ""));
+                var plan = GifExportService.PlanJobs(new[] { video }, "", Path.Combine(dir, "gif"));
+                Assert.Empty(plan.Jobs);
+                Assert.Equal(0, plan.SkippedExistingCount);
+            }
+            finally
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+        }
+
+        [Theory]
+        // 基础名已存在：单标记跳过，不顺延生成 (2)
+        [InlineData("03_A.gif", 1, 0, "")]
+        // 同名双标记重跑：基础名和 (2) 都已存在，两个都跳过
+        [InlineData("03_A.gif|03_A (2).gif", 2, 0, "")]
+        // 只有基础名已存在：第一个跳过，第二个仍导出到自己的 (2) 位置
+        [InlineData("03_A.gif", 2, 1, "03_A (2).gif")]
+        // 只有 (2) 已存在：第一个导出基础名，第二个跳过
+        [InlineData("03_A (2).gif", 2, 1, "03_A.gif")]
+        public void PlanJobs_ExistingOutputSkipsWithoutRenumbering(
+            string existingNames, int markCount, int expectedJobs, string expectedOutputName)
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "vr_gif_test_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string video = Path.Combine(dir, "03.mp4");
+                File.WriteAllBytes(video, new byte[] { 1 });
+                var entries = Enumerable.Range(0, markCount)
+                    .Select(i => new Bookmark.Entry(10000 + i * 10000, "A*0*t"))
+                    .ToList();
+                Bookmark.Write(Path.Combine(dir, "03.pbf"), entries);
+                string gifDir = Path.Combine(dir, "gif");
+                Directory.CreateDirectory(gifDir);
+                foreach (string name in existingNames.Split('|'))
+                    File.WriteAllBytes(Path.Combine(gifDir, name), new byte[] { 9 });
+
+                var plan = GifExportService.PlanJobs(new[] { video }, "A", gifDir);
+
+                Assert.Equal(expectedJobs, plan.Jobs.Count);
+                Assert.Equal(markCount - expectedJobs, plan.SkippedExistingCount);
+                if (expectedJobs > 0)
+                    Assert.Equal(Path.Combine(gifDir, expectedOutputName), plan.Jobs[0].OutputPath);
+                // 跳过就是跳过：规划不该顺延出 (3) 之类的新名字
+                Assert.DoesNotContain(plan.Jobs, j => j.OutputPath.Contains(" (3)"));
+            }
+            finally
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+        }
+
+        [Fact]
+        public void PlanJobs_UnifiedOutputDir_CrossFolderSameNameDedupesAndSkips()
+        {
+            // 多个文件夹导入、同名视频同名标记：全部落一个输出文件夹，
+            // 第一个占基础名、第二个 (2)，重跑两个都跳过，永不覆盖。
+            string root = Path.Combine(Path.GetTempPath(), "vr_gif_test_" + Guid.NewGuid().ToString("N"));
+            string dirA = Path.Combine(root, "a");
+            string dirB = Path.Combine(root, "b");
+            string outDir = Path.Combine(root, "out");
+            Directory.CreateDirectory(dirA);
+            Directory.CreateDirectory(dirB);
+            try
+            {
+                var videos = new List<string>();
+                foreach (string dir in new[] { dirA, dirB })
+                {
+                    string video = Path.Combine(dir, "03.mp4");
+                    File.WriteAllBytes(video, new byte[] { 1 });
+                    Bookmark.Write(Path.Combine(dir, "03.pbf"), new List<Bookmark.Entry>
+                    {
+                        new Bookmark.Entry(10000, "A*0*t"),
+                    });
+                    videos.Add(video);
+                }
+
+                var plan = GifExportService.PlanJobs(videos, "A", outDir);
+                Assert.Equal(2, plan.Jobs.Count);
+                Assert.Equal(0, plan.SkippedExistingCount);
+                Assert.Equal(Path.Combine(outDir, "03_A.gif"), plan.Jobs[0].OutputPath);
+                Assert.Equal(Path.Combine(outDir, "03_A (2).gif"), plan.Jobs[1].OutputPath);
+                // 规划不创建输出文件夹
+                Assert.False(Directory.Exists(outDir));
+
+                // 模拟已导出后重跑：两处都有文件，两个都跳过，不顺延 (3)
+                Directory.CreateDirectory(outDir);
+                File.WriteAllBytes(Path.Combine(outDir, "03_A.gif"), new byte[] { 9 });
+                File.WriteAllBytes(Path.Combine(outDir, "03_A (2).gif"), new byte[] { 9 });
+                var rerun = GifExportService.PlanJobs(videos, "A", outDir);
+                Assert.Empty(rerun.Jobs);
+                Assert.Equal(2, rerun.SkippedExistingCount);
+            }
+            finally
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+
+        [Fact]
+        public void PlanJobs_NullOutputDir_DefaultsToFirstVideoGifDir()
+        {
+            // 不给输出文件夹时默认第一个视频同目录的 gif 子文件夹，
+            // 后面文件夹的视频也落这里（一次导出一个文件夹）。
+            string root = Path.Combine(Path.GetTempPath(), "vr_gif_test_" + Guid.NewGuid().ToString("N"));
+            string dirA = Path.Combine(root, "a");
+            string dirB = Path.Combine(root, "b");
+            Directory.CreateDirectory(dirA);
+            Directory.CreateDirectory(dirB);
+            try
+            {
+                var videos = new List<string>();
+                foreach (string dir in new[] { dirA, dirB })
+                {
+                    string video = Path.Combine(dir, "03.mp4");
+                    File.WriteAllBytes(video, new byte[] { 1 });
+                    Bookmark.Write(Path.Combine(dir, "03.pbf"), new List<Bookmark.Entry>
+                    {
+                        new Bookmark.Entry(10000, "A*0*t"),
+                    });
+                    videos.Add(video);
+                }
+
+                Assert.Equal(Path.Combine(dirA, "gif"), GifExportService.DefaultOutputDir(videos));
+                Assert.Null(GifExportService.DefaultOutputDir(new List<string>()));
+                Assert.Null(GifExportService.DefaultOutputDir(null));
+
+                var plan = GifExportService.PlanJobs(videos, "A", null);
+                Assert.Equal(2, plan.Jobs.Count);
+                Assert.All(plan.Jobs, j =>
+                    Assert.Equal(Path.Combine(dirA, "gif"), Path.GetDirectoryName(j.OutputPath)));
+            }
+            finally
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+
+        [Fact]
+        public void ExportOne_ExistingOutputSkipsWithoutOverwriting()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "vr_gif_test_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string video = Path.Combine(dir, "03.mp4");
+                File.WriteAllBytes(video, new byte[] { 1 });
+                string output = Path.Combine(dir, "gif", "03_A.gif");
+                Directory.CreateDirectory(Path.GetDirectoryName(output));
+                File.WriteAllBytes(output, new byte[] { 9, 8, 7 });
+
+                var result = GifExportService.ExportOne(new GifExportService.GifJob
+                {
+                    VideoPath = video,
+                    MarkName = "A",
+                    MarkSeconds = 10,
+                    OutputPath = output
+                }, 0, 3, "ffmpeg.stub");
+
+                Assert.False(result.Success);
+                Assert.True(result.ExistingSkipped);
+                Assert.Equal(new byte[] { 9, 8, 7 }, File.ReadAllBytes(output));
             }
             finally
             {

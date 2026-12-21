@@ -136,6 +136,7 @@ namespace VideoRename
             cardsPanel.AllowDrop = true;
             cardsPanel.DragEnter += DropZone_DragEnter;
             cardsPanel.DragDrop += DropZone_DragDrop;
+            SetupCardBoxSelection();
             cardsPanel.Paint += delegate(object s, PaintEventArgs e)
             {
                 using (Pen pen = new Pen(Theme.Dark ? Color.FromArgb(255, 120, 120, 120) : Color.FromArgb(255, 180, 180, 180), 1.4f))
@@ -143,6 +144,7 @@ namespace VideoRename
                     pen.DashStyle = DashStyle.Dash;
                     e.Graphics.DrawRectangle(pen, 0, 0, cardsPanel.Width - 1, cardsPanel.Height - 1);
                 }
+                DrawCardBoxSelection(e.Graphics);
             };
             base.Controls.Add(cardsPanel);
             overlayTop = new FadeOverlay(top: true)

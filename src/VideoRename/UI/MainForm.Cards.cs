@@ -13,6 +13,18 @@ namespace VideoRename
 {
     internal partial class MainForm : Form
     {
+        // 视频列表框选状态。坐标统一存「内容坐标」（客户区坐标 - AutoScrollPosition，
+        // AutoScrollPosition 滚动后为负值），这样自动滚动时矩形和卡片位置都不会漂。
+        private bool boxSelectArmed;
+        private bool boxSelecting;
+        private bool boxSelectAppend;
+        private Point boxSelectStartContent;
+        private Point boxSelectCurrentContent;
+        private Point boxSelectLastClient;
+        private HashSet<CardControl> boxSelectOriginal;
+        private readonly System.Windows.Forms.Timer boxSelectScrollTimer =
+            new System.Windows.Forms.Timer { Interval = 30 };
+
 
         private void OpenImportDialog()
         {
@@ -246,6 +258,170 @@ namespace VideoRename
             }
         }
 
+
+        // 空白处左键拖动框选。卡片本身吃掉自己的鼠标事件，所以挂在 cardsPanel 上的
+        // MouseDown 只会从空白/间隙触发，不影响卡片点击、右击合并和文件拖放导入
+        // （外部拖放走 OLE DragDrop，不经过这里的 MouseDown）。
+        private void SetupCardBoxSelection()
+        {
+            cardsPanel.MouseDown += CardsPanel_MouseDown;
+            cardsPanel.MouseMove += CardsPanel_MouseMove;
+            cardsPanel.MouseUp += CardsPanel_MouseUp;
+            cardsPanel.MouseCaptureChanged += delegate
+            {
+                // 捕获被系统收走（切窗口等）时按 Esc 同等处理，恢复框选前选中。
+                if (boxSelecting && !cardsPanel.Capture) CancelCardBoxSelection();
+                else if (boxSelectArmed && !cardsPanel.Capture) boxSelectArmed = false;
+            };
+            boxSelectScrollTimer.Tick += delegate { AutoScrollCardBoxSelection(); };
+        }
+
+        private Point CardsPanelToContent(Point client)
+        {
+            return new Point(
+                client.X - cardsPanel.AutoScrollPosition.X,
+                client.Y - cardsPanel.AutoScrollPosition.Y);
+        }
+
+        private void CardsPanel_MouseDown(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            boxSelectArmed = true;
+            boxSelecting = false;
+            // 现有卡片点击是逐个切换、多张可同时选中，没有 Ctrl 区分；
+            // 框选按惯例：普通拖替换原选中，按住 Ctrl 拖追加。
+            boxSelectAppend = (ModifierKeys & Keys.Control) == Keys.Control;
+            boxSelectLastClient = e.Location;
+            boxSelectStartContent = CardsPanelToContent(e.Location);
+            boxSelectCurrentContent = boxSelectStartContent;
+            boxSelectOriginal = new HashSet<CardControl>(cards.Where(c => c.Selected));
+            cardsPanel.Capture = true;
+        }
+
+        private void CardsPanel_MouseMove(object sender, MouseEventArgs e)
+        {
+            if (!boxSelectArmed || e.Button != MouseButtons.Left) return;
+            boxSelectLastClient = e.Location;
+            if (!boxSelecting)
+            {
+                // 与卡片拖动同一阈值：移动太小算普通点击，空白处点击原行为是无动作，保持不变。
+                if (Math.Abs(e.X - (boxSelectStartContent.X + cardsPanel.AutoScrollPosition.X)) +
+                    Math.Abs(e.Y - (boxSelectStartContent.Y + cardsPanel.AutoScrollPosition.Y)) <= 6)
+                    return;
+                boxSelecting = true;
+                boxSelectScrollTimer.Start();
+            }
+            boxSelectCurrentContent = CardsPanelToContent(e.Location);
+            ApplyCardBoxSelection();
+            cardsPanel.Invalidate();
+        }
+
+        private void CardsPanel_MouseUp(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left || !boxSelectArmed) return;
+            if (boxSelecting)
+            {
+                boxSelectLastClient = e.Location;
+                boxSelectCurrentContent = CardsPanelToContent(e.Location);
+                ApplyCardBoxSelection();
+                UpdateContextButton();
+            }
+            EndCardBoxSelection();
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (boxSelecting && keyData == Keys.Escape)
+            {
+                CancelCardBoxSelection();
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        private Rectangle CardBoxSelectionRect()
+        {
+            int x = Math.Min(boxSelectStartContent.X, boxSelectCurrentContent.X);
+            int y = Math.Min(boxSelectStartContent.Y, boxSelectCurrentContent.Y);
+            int w = Math.Abs(boxSelectCurrentContent.X - boxSelectStartContent.X);
+            int h = Math.Abs(boxSelectCurrentContent.Y - boxSelectStartContent.Y);
+            return new Rectangle(x, y, w, h);
+        }
+
+        private void ApplyCardBoxSelection()
+        {
+            Rectangle rect = CardBoxSelectionRect();
+            foreach (CardControl card in cards)
+            {
+                // 卡片 Bounds 是滚动后的客户区位置，换回内容坐标再与框选矩形比。
+                var cardRect = new Rectangle(
+                    card.Left - cardsPanel.AutoScrollPosition.X,
+                    card.Top - cardsPanel.AutoScrollPosition.Y,
+                    card.Width, card.Height);
+                bool next = rect.IntersectsWith(cardRect) ||
+                    (boxSelectAppend && boxSelectOriginal.Contains(card));
+                if (card.Selected != next) card.Selected = next;
+            }
+        }
+
+        private void DrawCardBoxSelection(Graphics g)
+        {
+            if (!boxSelecting) return;
+            Rectangle rect = CardBoxSelectionRect();
+            rect.Offset(cardsPanel.AutoScrollPosition);
+            rect.Intersect(cardsPanel.ClientRectangle);
+            if (rect.Width <= 0 || rect.Height <= 0) return;
+            using (var fill = new SolidBrush(Color.FromArgb(48, Theme.Accent)))
+                g.FillRectangle(fill, rect);
+            using (var pen = new Pen(Theme.Accent, 1.5f))
+                g.DrawRectangle(pen, rect.X, rect.Y, rect.Width - 1, rect.Height - 1);
+        }
+
+        // 框选拖到上下边缘时自动滚动，鼠标停在边缘也能持续滚。
+        private void AutoScrollCardBoxSelection()
+        {
+            if (!boxSelecting) return;
+            const int edge = 28;
+            int delta = 0;
+            if (boxSelectLastClient.Y < edge)
+                delta = -Math.Max(4, (edge - boxSelectLastClient.Y) / 2);
+            else if (boxSelectLastClient.Y > cardsPanel.ClientSize.Height - edge)
+                delta = Math.Max(4, (boxSelectLastClient.Y - (cardsPanel.ClientSize.Height - edge)) / 2);
+            if (delta == 0) return;
+
+            int maxScroll = Math.Max(0, cardsPanel.AutoScrollMinSize.Height - cardsPanel.ClientSize.Height);
+            int current = -cardsPanel.AutoScrollPosition.Y;
+            int next = Math.Max(0, Math.Min(maxScroll, current + delta));
+            if (next == current) return;
+            cardsPanel.AutoScrollPosition = new Point(0, next);
+            boxSelectCurrentContent = CardsPanelToContent(boxSelectLastClient);
+            ApplyCardBoxSelection();
+            cardsPanel.Invalidate();
+        }
+
+        private void CancelCardBoxSelection()
+        {
+            if (boxSelectOriginal != null)
+            {
+                foreach (CardControl card in cards)
+                {
+                    bool next = boxSelectOriginal.Contains(card);
+                    if (card.Selected != next) card.Selected = next;
+                }
+                UpdateContextButton();
+            }
+            EndCardBoxSelection();
+        }
+
+        private void EndCardBoxSelection()
+        {
+            boxSelectArmed = false;
+            boxSelecting = false;
+            boxSelectOriginal = null;
+            boxSelectScrollTimer.Stop();
+            if (cardsPanel.Capture) cardsPanel.Capture = false;
+            cardsPanel.Invalidate();
+        }
 
         // 卡片被点击切换选中后回调：维护选中数、刷新底栏上下文按钮文案。
         internal void ToggleCardSelected(CardControl card, bool selected)

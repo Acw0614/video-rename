@@ -125,7 +125,8 @@ namespace VideoRename
         /// <summary>
         /// 按书签标记批量导出 GIF。范围：有选中卡片只处理选中的，没选中处理全部；
         /// 只算带同名 .pbf 的视频。弹窗填筛选词与标记点前后秒数（记住上次输入），
-        /// 每个标记一个 GIF 落到视频同目录 gif 文件夹，2MB 内尽量大。
+        /// 全部 GIF 落同一个输出文件夹（默认第一个视频同目录 gif 子文件夹，
+        /// 弹窗可改、只对本次有效），2MB 内尽量大。
         /// </summary>
         private void ExportGifs()
         {
@@ -153,10 +154,15 @@ namespace VideoRename
                 config.GifAfterSeconds = form.AfterSeconds;
                 config.Save();
 
-                List<GifExportService.GifJob> jobs = GifExportService.PlanJobs(videos, form.Filter);
+                string outputDir = form.OutputDir;
+                GifExportService.GifPlan plan = GifExportService.PlanJobs(videos, form.Filter, outputDir);
+                List<GifExportService.GifJob> jobs = plan.Jobs;
                 if (jobs.Count == 0)
                 {
-                    SetStatus("筛选后没有标记，未生成 GIF", Theme.Err);
+                    if (plan.SkippedExistingCount > 0)
+                        SetStatus($"筛选到的 {plan.SkippedExistingCount} 个 GIF 已存在，已全部跳过", Theme.Ok);
+                    else
+                        SetStatus("筛选后没有标记，未生成 GIF", Theme.Err);
                     return;
                 }
 
@@ -166,7 +172,8 @@ namespace VideoRename
                 SetStatus($"正在导出 GIF… 0/{jobs.Count}", Theme.Text);
                 _ = Task.Run(() =>
                 {
-                    int ok = 0, skipped = 0, failed = 0, done = 0;
+                    int ok = 0, oversizeSkipped = 0, failed = 0, done = 0;
+                    int existingSkipped = plan.SkippedExistingCount;
                     // GIF 是 CPU 重编码 + 解码吃内存，不像流复制/I/O 批量那样能开 4 并行；
                     // 2 并行保机器不卡，批量速度靠单条编码本身快。
                     Parallel.ForEach(jobs,
@@ -175,7 +182,8 @@ namespace VideoRename
                         {
                             GifExportService.GifResult r = GifExportService.ExportOne(job, before, after);
                             if (r.Success) Interlocked.Increment(ref ok);
-                            else if (r.OversizeSkipped) Interlocked.Increment(ref skipped);
+                            else if (r.ExistingSkipped) Interlocked.Increment(ref existingSkipped);
+                            else if (r.OversizeSkipped) Interlocked.Increment(ref oversizeSkipped);
                             else
                             {
                                 Interlocked.Increment(ref failed);
@@ -187,9 +195,10 @@ namespace VideoRename
 
                     SetRunButtonState(running: false);
                     string summary = $"GIF 导出完成：成功 {ok}";
-                    if (skipped > 0) summary += $"，超 2MB 跳过 {skipped}";
+                    if (existingSkipped > 0) summary += $"，跳过已存在 {existingSkipped}";
+                    if (oversizeSkipped > 0) summary += $"，超 2MB 跳过 {oversizeSkipped}";
                     if (failed > 0) summary += $"，失败 {failed}（详见日志）";
-                    summary += "，在视频同目录 gif 文件夹";
+                    summary += $"，在 {outputDir}";
                     SetStatus(summary, failed == 0 ? Theme.Ok : Theme.Err);
                 });
             }

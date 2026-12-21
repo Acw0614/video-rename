@@ -310,32 +310,33 @@ namespace VideoRename.Tests
         }
 
         [Fact]
-        public void DedupePath_Property_FirstFreeNameNeverCollides()
+        public void AssignBatchPath_Property_OnlyBatchOccupancyAdvancesSuffix()
         {
             var rng = new Random(Seed);
             using (var tools = new TestTools())
             {
                 for (int iter = 0; iter < 1000; iter++)
                 {
-                    var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var assigned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     string basePath = Path.Combine(tools.Dir, "03_A.gif");
-                    int preTaken = rng.Next(0, 6);
-                    var occupied = new List<string>();
-                    if (preTaken > 0) occupied.Add(basePath);
-                    for (int i = 2; i <= preTaken; i++)
-                    occupied.Add(Path.Combine(tools.Dir, $"03_A ({i}).gif"));
-                    foreach (string p in occupied)
-                    {
-                        if (rng.NextDouble() < 0.5) taken.Add(p);
-                        else if (!File.Exists(p)) File.WriteAllBytes(p, new byte[] { 1});
-                    }
-                    string result = GifExportService.DedupePath(basePath, taken);
-                    string expected = preTaken == 0? basePath
-                    : Path.Combine(tools.Dir, $"03_A ({preTaken + 1}).gif");
+                    int preAssigned = rng.Next(0, 6);
+                    if (preAssigned > 0) assigned.Add(basePath);
+                    for (int i = 2; i <= preAssigned; i++)
+                        assigned.Add(Path.Combine(tools.Dir, $"03_A ({i}).gif"));
+
+                    // 磁盘上即使已有同名文件，分配位置也不顺延；
+                    // 是否跳过由 PlanJobs 对分到的位置判断。
+                    string diskPath = Path.Combine(tools.Dir, "03_B.gif");
+                    if (!File.Exists(diskPath)) File.WriteAllBytes(diskPath, new byte[] { 1 });
+                    Assert.Equal(diskPath,
+                        GifExportService.AssignBatchPath(diskPath,
+                            new HashSet<string>(StringComparer.OrdinalIgnoreCase)));
+
+                    string result = GifExportService.AssignBatchPath(basePath, assigned);
+                    string expected = preAssigned == 0 ? basePath
+                        : Path.Combine(tools.Dir, $"03_A ({preAssigned + 1}).gif");
                     Assert.Equal(expected, result);
-                    Assert.DoesNotContain(result, taken);
-                    Assert.False(File.Exists(result));
-                    foreach (string p in occupied) if (File.Exists(p)) File.Delete(p);
+                    Assert.Contains(result, assigned);
                 }
             }
         }
@@ -376,8 +377,10 @@ namespace VideoRename.Tests
                         File.WriteAllBytes(Path.Combine(gifDir, "00_A.gif"), new byte[] { 1});
                     }
 
-                    List<GifExportService.GifJob> jobs = GifExportService.PlanJobs(videos, filter);
-                    Assert.Equal(expectedMarks, jobs.Count);
+                    GifExportService.GifPlan plan = GifExportService.PlanJobs(videos, filter, gifDir);
+                    List<GifExportService.GifJob> jobs = plan.Jobs;
+                    // 每个命中标记要么规划导出、要么因规划位置已有文件被跳过
+                    Assert.Equal(expectedMarks, jobs.Count + plan.SkippedExistingCount);
                     Assert.Equal(jobs.Count,
                         jobs.Select(j => j.OutputPath).Distinct(StringComparer.OrdinalIgnoreCase).Count());
                     Assert.All(jobs, j =>

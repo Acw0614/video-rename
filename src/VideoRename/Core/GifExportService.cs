@@ -11,7 +11,11 @@ namespace VideoRename
     /// 每个标记一个 GIF：标记点前 before 秒到后 after 秒（默认 0/3）。
     /// 尺寸原则（用户定）：2MB 上限内能大则大 —— 从大档往下试，
     /// 第一个不超 2MB 的档位就是结果；最低档仍超限则跳过并回报，不产出超限文件。
-    /// 输出到视频同目录 gif 子文件夹，命名 视频名_标记名.gif，重名加序号不覆盖。
+    /// 一次导出的全部 GIF 落同一个输出文件夹（默认第一个视频同目录的 gif
+    /// 子文件夹，弹窗里可改、只对本次有效），命名 视频名_标记名.gif。
+    /// 规划时先按本批同名顺序占位（基础名、(2)、(3)…），占到的文件若已在
+    /// 磁盘上则跳过该标记，不再顺延生成新序号；这样重复导出不会攒出一堆
+    /// (2) 文件，跨文件夹同名视频撞名也永不覆盖。
     /// 筛选按标记名称包含匹配（忽略大小写），筛选词为空 = 全部标记。
     /// </summary>
     public static class GifExportService
@@ -29,11 +33,20 @@ namespace VideoRename
             public string OutputPath;
         }
 
+        public sealed class GifPlan
+        {
+            public List<GifJob> Jobs = new List<GifJob>();
+            // 规划位置上已有文件而跳过的标记数（重复导出时通常就是这一批）。
+            public int SkippedExistingCount;
+        }
+
         public sealed class GifResult
         {
             public bool Success;
             // 降到最低档仍超 2MB 而跳过（与真失败区分，汇总时分开报）。
             public bool OversizeSkipped;
+            // 规划后文件才出现等竞态下，落盘前发现已存在而跳过。
+            public bool ExistingSkipped;
             public string Error;
             public long Bytes;
             public int Width;
@@ -87,25 +100,50 @@ namespace VideoRename
         }
 
         /// <summary>
-        /// 规划一批导出任务：逐个视频找同名 .pbf、读标记、按名称筛选、
-        /// 定输出路径（视频同目录 gif 子文件夹）。不创建文件夹、不写文件，
-        /// 弹窗里数个数和真正导出共用同一份规划，数出来的就是将要生成的。
+        /// 默认输出文件夹：清单里第一个视频同目录的 gif 子文件夹。
+        /// 清单为空或全是空路径时返回 null。
         /// </summary>
-        public static List<GifJob> PlanJobs(IEnumerable<string> videoPaths, string filter)
+        public static string DefaultOutputDir(IEnumerable<string> videoPaths)
         {
-            var jobs = new List<GifJob>();
-            var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            if (videoPaths == null) return jobs;
-
+            if (videoPaths == null) return null;
             foreach (string video in videoPaths)
+            {
+                if (string.IsNullOrWhiteSpace(video)) continue;
+                string dir = Path.GetDirectoryName(video);
+                return Path.Combine(dir ?? string.Empty, "gif");
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// 规划一批导出任务：逐个视频找同名 .pbf、读标记、按名称筛选、
+        /// 定输出路径（全部落 outputDir 这一个文件夹；outputDir 为空时用
+        /// DefaultOutputDir 推导）。不创建文件夹、不写文件，弹窗里数个数
+        /// 和真正导出共用同一份规划，数出来的就是将要生成的。
+        /// </summary>
+        public static GifPlan PlanJobs(IEnumerable<string> videoPaths, string filter, string outputDir)
+        {
+            var plan = new GifPlan();
+            // assigned 记录本批每个标记占到的规划位置，包括因磁盘已存在被跳过的：
+            // 同名双标记依次占基础名与 (2)，重跑时两处都有文件，于是两个都跳过；
+            // 若只有基础名已有，第二个仍按自己的 (2) 位置判断，不被第一个带偏。
+            // 全部落一个文件夹后，跨文件夹同名视频同名标记也走同一套占位。
+            var assigned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (videoPaths == null) return plan;
+            // 推导默认输出目录要先看第一个视频，清单物化一份免得枚举两遍。
+            var videos = videoPaths as IList<string> ?? new List<string>(videoPaths);
+            string outDir = string.IsNullOrWhiteSpace(outputDir)
+                ? DefaultOutputDir(videos)
+                : outputDir;
+            if (outDir == null) return plan;
+
+            foreach (string video in videos)
             {
                 if (string.IsNullOrWhiteSpace(video)) continue;
                 string pbf = Bookmark.FindForVideo(video);
                 if (pbf == null) continue;
 
-                string dir = Path.GetDirectoryName(video);
                 string stem = Path.GetFileNameWithoutExtension(video);
-                string outDir = Path.Combine(dir ?? string.Empty, "gif");
 
                 foreach (Bookmark.Entry entry in Bookmark.Read(pbf))
                 {
@@ -113,9 +151,13 @@ namespace VideoRename
                     if (!MatchesFilter(name, filter)) continue;
                     double markSeconds = entry.TimeMs / 1000.0;
                     string output = Path.Combine(outDir, BuildOutputFileName(stem, name, markSeconds));
-                    output = DedupePath(output, taken);
-                    taken.Add(output);
-                    jobs.Add(new GifJob
+                    output = AssignBatchPath(output, assigned);
+                    if (File.Exists(output) || Directory.Exists(output))
+                    {
+                        plan.SkippedExistingCount++;
+                        continue;
+                    }
+                    plan.Jobs.Add(new GifJob
                     {
                         VideoPath = video,
                         MarkName = name,
@@ -124,7 +166,7 @@ namespace VideoRename
                     });
                 }
             }
-            return jobs;
+            return plan;
         }
 
         /// <summary>输出文件名：视频名_标记名.gif；标记没起名时用时间戳（分-秒）占位。</summary>
@@ -155,17 +197,20 @@ namespace VideoRename
             return new string(chars).Trim().TrimEnd('.', ' ', '\t');
         }
 
-        /// <summary>目标已存在（磁盘上或本批已规划）时加 " (2)"、" (3)"…，绝不覆盖。</summary>
-        internal static string DedupePath(string path, HashSet<string> taken)
+        /// <summary>
+        /// 给本批标记分配规划位置：只看本批已占位置，同名依次加 " (2)"、" (3)"…。
+        /// 磁盘上是否已有文件不在这里顺延，由 PlanJobs 对分到的位置做跳过判断。
+        /// </summary>
+        internal static string AssignBatchPath(string path, HashSet<string> assigned)
         {
-            if (!File.Exists(path) && !taken.Contains(path)) return path;
+            if (assigned.Add(path)) return path;
             string dir = Path.GetDirectoryName(path);
             string stem = Path.GetFileNameWithoutExtension(path);
             string ext = Path.GetExtension(path);
             for (int i = 2; ; i++)
             {
                 string candidate = Path.Combine(dir ?? string.Empty, stem + " (" + i + ")" + ext);
-                if (!File.Exists(candidate) && !taken.Contains(candidate)) return candidate;
+                if (assigned.Add(candidate)) return candidate;
             }
         }
 
@@ -179,6 +224,13 @@ namespace VideoRename
             if (job == null || string.IsNullOrWhiteSpace(job.VideoPath) || !File.Exists(job.VideoPath))
             {
                 result.Error = "源视频不存在";
+                return result;
+            }
+
+            if (File.Exists(job.OutputPath) || Directory.Exists(job.OutputPath))
+            {
+                result.ExistingSkipped = true;
+                result.Error = "GIF 已存在，已跳过";
                 return result;
             }
 
@@ -201,7 +253,7 @@ namespace VideoRename
             try { Directory.CreateDirectory(outDir); }
             catch (Exception ex)
             {
-                result.Error = "无法创建 gif 文件夹：" + ex.Message;
+                result.Error = "无法创建输出文件夹：" + ex.Message;
                 return result;
             }
 
@@ -236,7 +288,14 @@ namespace VideoRename
                     long bytes = new FileInfo(tmp).Length;
                     if (bytes <= MaxGifBytes)
                     {
-                        File.Move(tmp, job.OutputPath, overwrite: true);
+                        // 规划之后、编码期间若同名文件出现，宁可跳过也不覆盖。
+                        if (File.Exists(job.OutputPath) || Directory.Exists(job.OutputPath))
+                        {
+                            result.ExistingSkipped = true;
+                            result.Error = "GIF 已存在，已跳过";
+                            return result;
+                        }
+                        File.Move(tmp, job.OutputPath, overwrite: false);
                         result.Success = true;
                         result.Bytes = bytes;
                         result.Width = step.Width;
