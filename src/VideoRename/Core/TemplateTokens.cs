@@ -37,7 +37,9 @@ namespace VideoRename
                 result = result.Replace(item.Label, item.Template);
             }
 
-            return result.Replace("空格", " ");
+            // ToDisplay 把 {ext} 显示成「扩展名」，这里必须认回去，
+            // 不然手写进 config 的 {ext} 模板经界面一加载就变成字面文字。
+            return result.Replace("扩展名", "{ext}").Replace("空格", " ");
         }
 
         public static string ToDisplay(string template)
@@ -77,13 +79,25 @@ namespace VideoRename
             if (string.IsNullOrWhiteSpace(template))
                 return template ?? string.Empty;
 
-            string result = template
-                .Replace("[{size}-{resolution}-{duration}]", "{size}-{resolutionP}-{duration}")
-                .Replace("{{", "{")
-                .Replace("}}", "}")
-                .Replace("{resolution}-{duration}", "{resolutionP}-{duration}");
+            string result = template;
+            // 循环到稳定：相邻 token 一次只能隔开一对（{size}{duration}{frames}
+            // 第一遍只隔开前两个），{{ 也要多遍才收敛。规范化必须是幂等的，
+            // 不然每次加载 config 模板都会再变一次。
+            for (int pass = 0; pass < 10; pass++)
+            {
+                string next = result
+                    .Replace("[{size}-{resolution}-{duration}]", "{size}-{resolutionP}-{duration}")
+                    .Replace("{{", "{")
+                    .Replace("}}", "}")
+                    .Replace("{resolution}-{duration}", "{resolutionP}-{duration}");
 
-            result = Regex.Replace(result, @"(\{(?:name|ext|size|resolutionP|resolution|duration|frames|fps|date)\})(\{(?:name|ext|size|resolutionP|resolution|duration|frames|fps|date)\})", "-");
+                // 相邻 token 之间补分隔符。替换串必须是 $1-$2：
+                // 写成 "-" 会把两个 token 一起删掉（{size}{duration} 变空模板）。
+                next = Regex.Replace(next, @"(\{(?:name|ext|size|resolutionP|resolution|duration|frames|fps|date)\})(\{(?:name|ext|size|resolutionP|resolution|duration|frames|fps|date)\})", "$1-$2");
+
+                if (next == result) break;
+                result = next;
+            }
 
             // Strip trailing separators
             while (result.Length > 0 && (result[result.Length - 1] == '-' || result[result.Length - 1] == '_' || result[result.Length - 1] == ' '))

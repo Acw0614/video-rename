@@ -138,7 +138,7 @@ namespace VideoRename
                     ? string.Format(CultureInfo.InvariantCulture, "{0}-{1:00}-{2:00}", total / 3600, total / 60 % 60, total % 60)
                     : string.Format(CultureInfo.InvariantCulture, "{0:00}-{1:00}", total / 60, total % 60);
             }
-            if (part.Length > 60) part = part.Substring(0, 60).TrimEnd();
+            if (part.Length > 60) part = part.Substring(0, 60).TrimEnd('.', ' ', '\t');
             return videoStem + "_" + part + ".gif";
         }
 
@@ -150,7 +150,9 @@ namespace VideoRename
             var chars = name.Trim().ToCharArray();
             for (int i = 0; i < chars.Length; i++)
                 if (Array.IndexOf(invalid, chars[i]) >= 0) chars[i] = '_';
-            return new string(chars).Trim().TrimEnd('.').Trim();
+            // 尾部的点和空格要成串去掉：只 TrimEnd('.') 再 Trim，
+            // "x. ." 会剩 "x."（尾点残留，且再洗一次结果又变）。
+            return new string(chars).Trim().TrimEnd('.', ' ', '\t');
         }
 
         /// <summary>目标已存在（磁盘上或本批已规划）时加 " (2)"、" (3)"…，绝不覆盖。</summary>

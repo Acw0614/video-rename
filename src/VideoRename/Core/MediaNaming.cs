@@ -93,7 +93,9 @@ namespace VideoRename
                 finalName = baseNameWithoutSuffix + "【" + newName + "】";
             }
 
-            if (hasExt && finalName.EndsWith(ext.TrimStart('.'), StringComparison.OrdinalIgnoreCase))
+            // 只有真以「.扩展名」结尾才算已带扩展名。只比对裸扩展名的话，
+            // {name}-{ext} 产出的 "clip-mp4" 会被误判，文件直接丢扩展名。
+            if (hasExt && ext.Length > 0 && finalName.EndsWith(ext, StringComparison.OrdinalIgnoreCase))
                 return finalName;
 
             if (finalName == Path.GetFileName(file))
