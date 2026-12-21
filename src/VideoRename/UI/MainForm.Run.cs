@@ -156,6 +156,78 @@ namespace VideoRename
 
 
         /// <summary>
+        /// 按书签标记批量导出 GIF。范围：有选中卡片只处理选中的，没选中处理全部；
+        /// 只算带同名 .pbf 的视频。弹窗填筛选词与标记点前后秒数（记住上次输入），
+        /// 每个标记一个 GIF 落到视频同目录 gif 文件夹，2MB 内尽量大。
+        /// </summary>
+        private void ExportGifs()
+        {
+            if (batchRunning) return;
+            List<CardControl> scope = cards.Any(c => c.Selected)
+                ? cards.Where(c => c.Selected).ToList()
+                : cards.ToList();
+            List<string> videos = scope
+                .Select(c => c.Item)
+                .Where(it => it != null && !it.isImage)
+                .Select(it => it.path)
+                .Where(p => Bookmark.FindForVideo(p) != null)
+                .ToList();
+            if (videos.Count == 0)
+            {
+                SetStatus(scope.Count == 0 ? "没有视频文件" : "所选视频没有书签文件（.pbf），无法按标记导出", Theme.Err);
+                return;
+            }
+
+            using (var form = new GifExportForm(videos, config.GifFilter, config.GifBeforeSeconds, config.GifAfterSeconds))
+            {
+                if (form.ShowDialog(this) != DialogResult.OK) return;
+                config.GifFilter = form.Filter;
+                config.GifBeforeSeconds = form.BeforeSeconds;
+                config.GifAfterSeconds = form.AfterSeconds;
+                config.Save();
+
+                List<GifExportService.GifJob> jobs = GifExportService.PlanJobs(videos, form.Filter);
+                if (jobs.Count == 0)
+                {
+                    SetStatus("筛选后没有标记，未生成 GIF", Theme.Err);
+                    return;
+                }
+
+                double before = form.BeforeSeconds;
+                double after = form.AfterSeconds;
+                SetRunButtonState(running: true);
+                SetStatus($"正在导出 GIF… 0/{jobs.Count}", Theme.Text);
+                _ = Task.Run(() =>
+                {
+                    int ok = 0, skipped = 0, failed = 0, done = 0;
+                    Parallel.ForEach(jobs,
+                        new ParallelOptions { MaxDegreeOfParallelism = MaxBatchParallelism },
+                        job =>
+                        {
+                            GifExportService.GifResult r = GifExportService.ExportOne(job, before, after);
+                            if (r.Success) Interlocked.Increment(ref ok);
+                            else if (r.OversizeSkipped) Interlocked.Increment(ref skipped);
+                            else
+                            {
+                                Interlocked.Increment(ref failed);
+                                Logger.Warn($"GIF 导出失败：{job.VideoPath} 标记「{job.MarkName}」@{job.MarkSeconds:F1}s {r.Error}");
+                            }
+                            int d = Interlocked.Increment(ref done);
+                            SetStatus($"正在导出 GIF… {d}/{jobs.Count}", Theme.Text);
+                        });
+
+                    SetRunButtonState(running: false);
+                    string summary = $"GIF 导出完成：成功 {ok}";
+                    if (skipped > 0) summary += $"，超 2MB 跳过 {skipped}";
+                    if (failed > 0) summary += $"，失败 {failed}（详见日志）";
+                    summary += "，在视频同目录 gif 文件夹";
+                    SetStatus(summary, failed == 0 ? Theme.Ok : Theme.Err);
+                });
+            }
+        }
+
+
+        /// <summary>
         /// 附属文件（书签/字幕/图片）跟着视频改名之后，把所有"记住了旧路径"的地方同步过去：
         /// 累积表（后续视频的封面路径靠它解析）、默认封面配置、图片卡片。
         /// 漏掉哪一处，哪一处就指向一个已经不存在的文件。

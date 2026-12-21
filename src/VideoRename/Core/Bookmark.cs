@@ -33,6 +33,17 @@ namespace VideoRename
                 TimeMs = timeMs;
                 Rest = rest ?? string.Empty;
             }
+
+            /// <summary>标记名称：Rest 的第一个 *-字段（格式 名称*计数*缩略图块）。没起名时为空串。</summary>
+            public string Name
+            {
+                get
+                {
+                    int star = Rest.IndexOf('*');
+                    string name = star >= 0 ? Rest.Substring(0, star) : Rest;
+                    return name.Trim();
+                }
+            }
         }
 
         /// <summary>找出与视频同目录、同主文件名（忽略大小写）的 .pbf，找不到返回 null。</summary>

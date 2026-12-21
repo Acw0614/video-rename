@@ -40,23 +40,5 @@ namespace VideoRename
             return false;
         }
 
-        // Folder select mode
-        public bool ShowFolderDialog(IntPtr owner)
-        {
-            Paths.Clear();
-            try {
-                using (var fbd = new FolderBrowserDialog()) {
-                    fbd.Description = "选择文件夹：将导入其中所有视频";
-                    fbd.ShowNewFolderButton = false;
-                    var result = owner == IntPtr.Zero ? fbd.ShowDialog() : fbd.ShowDialog(new WindowWrapper(owner));
-                    if (result == DialogResult.OK && !string.IsNullOrEmpty(fbd.SelectedPath)) {
-                        Paths.Add(fbd.SelectedPath);
-                        return true;
-                    }
-                }
-            } catch { }
-            return false;
-        }
-
     }
 }

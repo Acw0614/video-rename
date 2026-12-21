@@ -56,10 +56,12 @@ namespace VideoRename
             logo = new Label
             {
                 Text = "淮 · Video Rename",
-                Size = new Size(300, 34),
+                // 高度别压到副标题（y=44）：原来 15+34=49 与副标题框重叠 5px，
+                // 标题标签的底色会盖住副标题文字的上沿。
+                Size = new Size(300, 30),
                 Font = new Font("Microsoft YaHei UI", 15f, FontStyle.Bold),
                 ForeColor = Theme.Title,
-                Location = new Point(24, 15)
+                Location = new Point(24, 13)
             };
             logo.MouseDown += TitleBar_MouseDown;
             logo.DoubleClick += TitleBar_DoubleClick;
@@ -123,22 +125,6 @@ namespace VideoRename
                 OpenImportDialog();
             };
             base.Controls.Add(dropZone);
-            btnImportFolder = new Button
-            {
-                Text = "导入文件夹",
-                FlatStyle = FlatStyle.Flat,
-                BackColor = Theme.Panel,
-                ForeColor = Theme.Text,
-                Font = new Font("Microsoft YaHei UI", 9f),
-                Cursor = Cursors.Hand
-            };
-            btnImportFolder.FlatAppearance.BorderSize = 0;
-            btnImportFolder.FlatAppearance.BorderColor = Theme.Border;
-            btnImportFolder.Click += delegate
-            {
-                OpenFolderImportDialog();
-            };
-            base.Controls.Add(btnImportFolder);
             cardsPanel = new SmoothScrollPanel
            {
                 AutoScroll = true,
@@ -270,6 +256,23 @@ namespace VideoRename
            };
            base.Controls.Add(btnRestoreCover);
 
+           btnExportGif = new Button
+           {
+               Text = "导出 GIF",
+               FlatStyle = FlatStyle.Flat,
+               BackColor = Theme.Panel,
+               ForeColor = Theme.Text,
+               Font = new Font("Microsoft YaHei UI", 9f),
+               Cursor = Cursors.Hand
+           };
+           btnExportGif.FlatAppearance.BorderSize = 1;
+           btnExportGif.FlatAppearance.BorderColor = Theme.Border;
+           btnExportGif.Click += delegate
+           {
+               ExportGifs();
+           };
+           base.Controls.Add(btnExportGif);
+
             btnReset = new GhostButton(true)
             {
                 Text = "字段",
@@ -373,7 +376,7 @@ namespace VideoRename
         {
             tt = new ToolTip();
             tt.SetToolTip(btnRun, "开始处理：重命名所有视频并写入封面");
-            tt.SetToolTip(btnImportFolder, "导入文件夹中的全部视频");
+            tt.SetToolTip(btnExportGif, "按书签标记批量导出 GIF：每个标记一个，不超过 2MB，可按标记名称筛选");
              tt.SetToolTip(btnRestoreCover, "重置封面：提取视频画面作为新封面并清除旧封面");
             tt.SetToolTip(darkBtn, "切换夜间模式");
             tt.SetToolTip(btnContext, "清空视频列表");
@@ -382,7 +385,7 @@ namespace VideoRename
             tt.SetToolTip(btnReset, "拖拽字段到命名框插入");
             tt.SetToolTip(helpBtn, "打开使用教程");
             tt.SetToolTip(sponsorBtn, "支持开发者");
-            tt.SetToolTip(dropZone, "拖入视频、文件夹或封面图片，或点击此处选择视频文件，或点击右侧按钮导入文件夹");
+            tt.SetToolTip(dropZone, "拖入视频、文件夹或封面图片，或点击此处选择视频文件");
             tt.SetToolTip(btnMin, "最小化");
             tt.SetToolTip(btnMax, "最大化 / 还原");
             tt.SetToolTip(btnClose, "关闭");
@@ -411,6 +414,7 @@ namespace VideoRename
             
            const int btnGap = 10;
            const int rightMargin = 24;
+           const int btnGifWidth = 96;
            const int btnConfigWidth = 60;
            const int btnContextWidth = 60;
            const int btnRestoreWidth = 96;
@@ -418,16 +422,22 @@ namespace VideoRename
            const int tplMinWidth = 300;
            const int resetWidth = 60;
 
+            // 底部一行：模板栏（弹性缩窄让位）| 导出 GIF | 模板 | 清空 | 重置封面 | 开始处理
             int tplBorderLeft = 24;
-            int btnConfigLeft = tplBorderLeft + Math.Max(tplMinWidth, w - rightMargin - btnRunWidth - btnGap - btnRestoreWidth - btnGap - btnContextWidth - btnGap - btnConfigWidth - btnGap - 24) + btnGap;
+            int tplBorderWidth = Math.Max(tplMinWidth,
+                w - tplBorderLeft - rightMargin
+                - btnGifWidth - btnGap - btnConfigWidth - btnGap
+                - btnContextWidth - btnGap - btnRestoreWidth - btnGap - btnRunWidth);
+            int btnGifLeft = tplBorderLeft + tplBorderWidth + btnGap;
+            int btnConfigLeft = btnGifLeft + btnGifWidth + btnGap;
             int btnContextLeft = btnConfigLeft + btnConfigWidth + btnGap;
             int btnRestoreLeft = btnContextLeft + btnContextWidth + btnGap;
-            int tplBorderWidth = btnConfigLeft - tplBorderLeft - btnGap;
 
            tplBorder.SetBounds(tplBorderLeft, btnRowY, tplBorderWidth, 40);
            tplBox.SetBounds(4, 6, Math.Max(20, tplBorderWidth - resetWidth - 8), 28);
            btnReset.SetBounds(tplBorderWidth - resetWidth - 4, 2, resetWidth, 32);
 
+           btnExportGif.SetBounds(btnGifLeft, btnRowY, btnGifWidth, 36);
            btnConfig.SetBounds(btnConfigLeft, btnRowY, btnConfigWidth, 36);
            btnContext.SetBounds(btnContextLeft, btnRowY, btnContextWidth, 36);
            btnRestoreCover.SetBounds(btnRestoreLeft, btnRowY, btnRestoreWidth, 36);
@@ -435,6 +445,14 @@ namespace VideoRename
 
             int barW = bar.Width > 0 ? bar.Width : w;
             versionStatus.Location = new Point(barW - versionStatus.PreferredWidth - 24, 3);
+
+            // 自定义绘制的控件默认不在尺寸变化时整面重绘：最大化后只画新露出的
+            // 一条，旧画面残留，拖放区会看成两个框。每次布局后强制它们整面重画。
+            dropZone.Invalidate();
+            cardsPanel.Invalidate();
+            tplBorder.Invalidate();
+            overlayTop.Invalidate();
+            overlayBottom.Invalidate();
         }
 
 

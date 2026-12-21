@@ -56,7 +56,7 @@ namespace VideoRename
 
         private Button btnRestoreCover;
 
-        private Button btnImportFolder;
+        private Button btnExportGif;
 
         private Label statusLabel;
 
@@ -161,12 +161,12 @@ namespace VideoRename
             btnConfig.BackColor = Theme.Panel;
             btnConfig.ForeColor = Theme.Text;
             btnConfig.FlatAppearance.BorderColor = Theme.Border;
-           btnImportFolder.BackColor = Theme.Panel;
-           btnImportFolder.ForeColor = Theme.Text;
-           btnImportFolder.FlatAppearance.BorderColor = Theme.Border;
             btnRestoreCover.BackColor = Theme.Panel;
             btnRestoreCover.ForeColor = Theme.Text;
             btnRestoreCover.FlatAppearance.BorderColor = Theme.Border;
+            btnExportGif.BackColor = Theme.Panel;
+            btnExportGif.ForeColor = Theme.Text;
+            btnExportGif.FlatAppearance.BorderColor = Theme.Border;
            btnReset.ForeColor = Theme.Text;
             btnReset.Invalidate();
             tplBox.BackColor = Theme.Panel;

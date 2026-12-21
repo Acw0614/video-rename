@@ -14,6 +14,11 @@ namespace VideoRename
         public string CoverImage { get; set; } = "";
         public bool DarkMode { get; set; } = false;
 
+        // 书签导出 GIF 弹窗的上次输入：筛选词、标记点前后秒数（默认标记点后 3 秒）。
+        public string GifFilter { get; set; } = "";
+        public double GifBeforeSeconds { get; set; } = 0;
+        public double GifAfterSeconds { get; set; } = 3;
+
         // 主窗口上次关闭时的位置（null = 没记过，本次居中显示）。
         public int? WindowX { get; set; }
         public int? WindowY { get; set; }

@@ -1,0 +1,288 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+
+namespace VideoRename
+{
+    /// <summary>
+    /// 按 PotPlayer 书签（.pbf）标记批量导出 GIF。
+    ///
+    /// 每个标记一个 GIF：标记点前 before 秒到后 after 秒（默认 0/3）。
+    /// 尺寸原则（用户定）：2MB 上限内能大则大 —— 从大档往下试，
+    /// 第一个不超 2MB 的档位就是结果；最低档仍超限则跳过并回报，不产出超限文件。
+    /// 输出到视频同目录 gif 子文件夹，命名 视频名_标记名.gif，重名加序号不覆盖。
+    /// 筛选按标记名称包含匹配（忽略大小写），筛选词为空 = 全部标记。
+    /// </summary>
+    public static class GifExportService
+    {
+        public const long MaxGifBytes = 2L * 1024 * 1024;
+
+        // 单次 ffmpeg 编码超时：3 秒 GIF 正常一两秒编完，长时长 + 大档重试也够用。
+        private static readonly TimeSpan EncodeTimeout = TimeSpan.FromMinutes(3);
+
+        public sealed class GifJob
+        {
+            public string VideoPath;
+            public string MarkName;
+            public double MarkSeconds;
+            public string OutputPath;
+        }
+
+        public sealed class GifResult
+        {
+            public bool Success;
+            // 降到最低档仍超 2MB 而跳过（与真失败区分，汇总时分开报）。
+            public bool OversizeSkipped;
+            public string Error;
+            public long Bytes;
+            public int Width;
+            public int Fps;
+        }
+
+        internal struct LadderStep
+        {
+            public int Width;
+            public int Fps;
+            public int Colors;
+            public LadderStep(int width, int fps, int colors) { Width = width; Fps = fps; Colors = colors; }
+        }
+
+        // 降档阶梯，从大到小。第一档不一定是起点：按时长挑起始档（见 StartStepIndex），
+        // 免得长时长 GIF 在大档上白编好几次。宽度优先保，帧率和颜色数随后让步。
+        internal static readonly LadderStep[] Ladder =
+        {
+            new LadderStep(960, 15, 256),
+            new LadderStep(720, 15, 256),
+            new LadderStep(720, 12, 256),
+            new LadderStep(640, 12, 256),
+            new LadderStep(560, 12, 256),
+            new LadderStep(480, 12, 256),
+            new LadderStep(480, 10, 192),
+            new LadderStep(400, 10, 192),
+            new LadderStep(360, 8, 128),
+            new LadderStep(320, 8, 128),
+            new LadderStep(320, 6, 96),
+            new LadderStep(256, 6, 64),
+            new LadderStep(200, 5, 64),
+        };
+
+        /// <summary>按 GIF 时长挑起始档：2MB 内能大则大，起步档尽量高；
+        /// 越长越不可能在大档装进 2MB，起步档相应放低，免得白编太多次。</summary>
+        internal static int StartStepIndex(double durationSeconds)
+        {
+            if (durationSeconds <= 1.5) return 0;  // 960/15
+            if (durationSeconds <= 2.5) return 1;  // 720/15
+            if (durationSeconds <= 4) return 2;    // 720/12
+            if (durationSeconds <= 8) return 4;    // 560/12
+            return 7;                              // 400/10
+        }
+
+        /// <summary>标记名称是否命中筛选词：筛选为空全中；否则包含匹配、忽略大小写。</summary>
+        public static bool MatchesFilter(string markName, string filter)
+        {
+            if (string.IsNullOrWhiteSpace(filter)) return true;
+            if (string.IsNullOrEmpty(markName)) return false;
+            return markName.IndexOf(filter.Trim(), StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        /// <summary>
+        /// 规划一批导出任务：逐个视频找同名 .pbf、读标记、按名称筛选、
+        /// 定输出路径（视频同目录 gif 子文件夹）。不创建文件夹、不写文件，
+        /// 弹窗里数个数和真正导出共用同一份规划，数出来的就是将要生成的。
+        /// </summary>
+        public static List<GifJob> PlanJobs(IEnumerable<string> videoPaths, string filter)
+        {
+            var jobs = new List<GifJob>();
+            var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (videoPaths == null) return jobs;
+
+            foreach (string video in videoPaths)
+            {
+                if (string.IsNullOrWhiteSpace(video)) continue;
+                string pbf = Bookmark.FindForVideo(video);
+                if (pbf == null) continue;
+
+                string dir = Path.GetDirectoryName(video);
+                string stem = Path.GetFileNameWithoutExtension(video);
+                string outDir = Path.Combine(dir ?? string.Empty, "gif");
+
+                foreach (Bookmark.Entry entry in Bookmark.Read(pbf))
+                {
+                    string name = entry.Name;
+                    if (!MatchesFilter(name, filter)) continue;
+                    double markSeconds = entry.TimeMs / 1000.0;
+                    string output = Path.Combine(outDir, BuildOutputFileName(stem, name, markSeconds));
+                    output = DedupePath(output, taken);
+                    taken.Add(output);
+                    jobs.Add(new GifJob
+                    {
+                        VideoPath = video,
+                        MarkName = name,
+                        MarkSeconds = markSeconds,
+                        OutputPath = output
+                    });
+                }
+            }
+            return jobs;
+        }
+
+        /// <summary>输出文件名：视频名_标记名.gif；标记没起名时用时间戳（分-秒）占位。</summary>
+        internal static string BuildOutputFileName(string videoStem, string markName, double markSeconds)
+        {
+            string part = SanitizeFileNamePart(markName);
+            if (part.Length == 0)
+            {
+                int total = Math.Max(0, (int)Math.Round(markSeconds));
+                part = total >= 3600
+                    ? string.Format(CultureInfo.InvariantCulture, "{0}-{1:00}-{2:00}", total / 3600, total / 60 % 60, total % 60)
+                    : string.Format(CultureInfo.InvariantCulture, "{0:00}-{1:00}", total / 60, total % 60);
+            }
+            if (part.Length > 60) part = part.Substring(0, 60).TrimEnd();
+            return videoStem + "_" + part + ".gif";
+        }
+
+        /// <summary>把标记名洗成能进文件名的样子：非法字符换下划线，去掉首尾空格和点。</summary>
+        internal static string SanitizeFileNamePart(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return string.Empty;
+            char[] invalid = Path.GetInvalidFileNameChars();
+            var chars = name.Trim().ToCharArray();
+            for (int i = 0; i < chars.Length; i++)
+                if (Array.IndexOf(invalid, chars[i]) >= 0) chars[i] = '_';
+            return new string(chars).Trim().TrimEnd('.').Trim();
+        }
+
+        /// <summary>目标已存在（磁盘上或本批已规划）时加 " (2)"、" (3)"…，绝不覆盖。</summary>
+        internal static string DedupePath(string path, HashSet<string> taken)
+        {
+            if (!File.Exists(path) && !taken.Contains(path)) return path;
+            string dir = Path.GetDirectoryName(path);
+            string stem = Path.GetFileNameWithoutExtension(path);
+            string ext = Path.GetExtension(path);
+            for (int i = 2; ; i++)
+            {
+                string candidate = Path.Combine(dir ?? string.Empty, stem + " (" + i + ")" + ext);
+                if (!File.Exists(candidate) && !taken.Contains(candidate)) return candidate;
+            }
+        }
+
+        /// <summary>
+        /// 导出一个标记的 GIF。从起始档往下试，第一个不超 2MB 的落盘；
+        /// ffmpeg 硬失败（源坏、标记超出时长等）直接回报，不降档重试。
+        /// </summary>
+        public static GifResult ExportOne(GifJob job, double beforeSeconds, double afterSeconds, string ffmpegOverride = null)
+        {
+            var result = new GifResult();
+            if (job == null || string.IsNullOrWhiteSpace(job.VideoPath) || !File.Exists(job.VideoPath))
+            {
+                result.Error = "源视频不存在";
+                return result;
+            }
+
+            string ffmpeg = ffmpegOverride ?? Media.FindTool("ffmpeg.exe");
+            if (ffmpeg == null)
+            {
+                result.Error = "找不到 ffmpeg.exe";
+                return result;
+            }
+
+            double start = Math.Max(0, job.MarkSeconds - Math.Max(0, beforeSeconds));
+            double duration = job.MarkSeconds + Math.Max(0, afterSeconds) - start;
+            if (duration < 0.1)
+            {
+                result.Error = "GIF 时长太短（标记点前后秒数之和至少 0.1 秒）";
+                return result;
+            }
+
+            string outDir = Path.GetDirectoryName(job.OutputPath);
+            try { Directory.CreateDirectory(outDir); }
+            catch (Exception ex)
+            {
+                result.Error = "无法创建 gif 文件夹：" + ex.Message;
+                return result;
+            }
+
+            // 先编到同目录临时文件，达标再改名落盘：失败/超限不留半成品，
+            // 也不会把已有的同名 GIF 冲掉。
+            string tmp = job.OutputPath + ".tmp.gif";
+            try
+            {
+                for (int i = StartStepIndex(duration); i < Ladder.Length; i++)
+                {
+                    LadderStep step = Ladder[i];
+                    string args = BuildArgs(job.VideoPath, start, duration, step, tmp);
+                    MediaProcessResult run = MediaProcessRunner.Run(
+                        ffmpeg, args, EncodeTimeout,
+                        captureStandardOutput: false, captureStandardError: true);
+
+                    if (run.TimedOut) { result.Error = "导出超时"; return result; }
+                    if (run.Canceled) { result.Error = "导出已取消"; return result; }
+                    if (run.ExitCode != 0)
+                    {
+                        result.Error = string.IsNullOrWhiteSpace(run.StandardError)
+                            ? "ffmpeg 导出 GIF 失败"
+                            : ErrorMessages.Friendly(run.StandardError);
+                        return result;
+                    }
+                    if (!File.Exists(tmp) || new FileInfo(tmp).Length == 0)
+                    {
+                        result.Error = "未生成 GIF（标记点可能超出视频时长）";
+                        return result;
+                    }
+
+                    long bytes = new FileInfo(tmp).Length;
+                    if (bytes <= MaxGifBytes)
+                    {
+                        File.Move(tmp, job.OutputPath, overwrite: true);
+                        result.Success = true;
+                        result.Bytes = bytes;
+                        result.Width = step.Width;
+                        result.Fps = step.Fps;
+                        Logger.Info($"GIF 已导出：{job.OutputPath}（{bytes / 1024}KB，档 {step.Width}w/{step.Fps}fps）");
+                        return result;
+                    }
+                    // 超限：删临时文件，降一档再试。
+                    TryDelete(tmp);
+                }
+
+                result.OversizeSkipped = true;
+                result.Error = "降到最低档仍超过 2MB，已跳过";
+                return result;
+            }
+            catch (Exception ex)
+            {
+                result.Error = "导出 GIF 失败：" + ex.Message;
+                return result;
+            }
+            finally
+            {
+                TryDelete(tmp);
+            }
+        }
+
+        /// <summary>
+        /// ffmpeg GIF 参数：两遍调色板（palettegen/paletteuse）画质最好。
+        /// scale 用 min(档宽, 原宽) 保证只缩不放大；-ss 在 -i 前快速定位、
+        /// 重编码时 ffmpeg 会精确丢帧到起点；-t 管时长，绝不用 -to（同剪辑规则）。
+        /// </summary>
+        internal static string BuildArgs(string video, double start, double duration, LadderStep step, string outputPath)
+        {
+            string s = start.ToString("F6", CultureInfo.InvariantCulture);
+            string d = duration.ToString("F6", CultureInfo.InvariantCulture);
+            string filter = string.Format(CultureInfo.InvariantCulture,
+                "[0:v]fps={0},scale='min({1},iw)':-2:flags=lanczos,split[a][b];" +
+                "[a]palettegen=max_colors={2}:stats_mode=diff[p];" +
+                "[b][p]paletteuse=dither=bayer:bayer_scale=5",
+                step.Fps, step.Width, step.Colors);
+            return string.Format(CultureInfo.InvariantCulture,
+                "-hide_banner -loglevel error -y -ss {0} -i \"{1}\" -t {2} -filter_complex \"{3}\" -loop 0 \"{4}\"",
+                s, video, d, filter, outputPath);
+        }
+
+        private static void TryDelete(string path)
+        {
+            try { if (File.Exists(path)) File.Delete(path); } catch { }
+        }
+    }
+}

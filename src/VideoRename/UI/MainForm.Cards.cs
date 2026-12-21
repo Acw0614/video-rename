@@ -27,19 +27,6 @@ namespace VideoRename
         }
 
 
-        private void OpenFolderImportDialog()
-        {
-            using FileOrFolderPicker fileOrFolderPicker = new FileOrFolderPicker();
-            if (fileOrFolderPicker.ShowFolderDialog(base.Handle) && fileOrFolderPicker.Paths.Count > 0)
-            {
-                int count = items.Count;
-                AddFiles(fileOrFolderPicker.Paths);
-                int num = items.Count - count;
-                SetStatus((num > 0) ? $"已添加 {num} 个文件，点开始处理执行" : "所选内容中没有可处理的视频或图片", (num > 0) ? Theme.Text : Theme.Err);
-            }
-        }
-
-
         internal void AddFiles(List<string> paths)
         {
             List<string> list = new List<string>();
@@ -414,6 +401,7 @@ namespace VideoRename
                     btnRun.Enabled = !running;
                     btnRun.Text = (running ? "处理中..." : text);
                     btnRestoreCover.Enabled = !running;
+                    btnExportGif.Enabled = !running;
                 });
             }
             catch (Exception buttonEx)
