@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Collections.Concurrent;
 
 namespace VideoRename
 {
@@ -89,6 +90,56 @@ namespace VideoRename
             if (durationSeconds <= 4) return 2;    // 720/12
             if (durationSeconds <= 8) return 4;    // 560/12
             return 7;                              // 400/10
+        }
+
+        /// <summary>
+        /// 从起始档往下真正要试的档位序号，跳过「有效参数与上一档完全相同」的档。
+        /// scale 是 min(档宽, 原宽) 只缩不放大：源宽 480 时 720/640/560/480 四档
+        /// 有效宽都是 480、帧率颜色又相同，编出来逐字节一样（实测 md5 相同、
+        /// 每档白编约 0.95 秒）。源宽未知（0）时不跳，保持原阶梯。
+        /// </summary>
+        internal static List<int> EffectiveStepIndexes(int startIndex, int sourceWidth)
+        {
+            var result = new List<int>();
+            int prevWidth = -1, prevFps = -1, prevColors = -1;
+            for (int i = Math.Max(0, startIndex); i < Ladder.Length; i++)
+            {
+                LadderStep step = Ladder[i];
+                int effWidth = sourceWidth > 0 ? Math.Min(step.Width, sourceWidth) : step.Width;
+                if (effWidth == prevWidth && step.Fps == prevFps && step.Colors == prevColors)
+                    continue;
+                result.Add(i);
+                prevWidth = effWidth;
+                prevFps = step.Fps;
+                prevColors = step.Colors;
+            }
+            return result;
+        }
+
+        // 源宽缓存：同一视频多个标记只探一次。键带文件长度+修改时间，
+        // 文件被替换后不吃旧值。探不到记 0（不跳档，走原阶梯）。
+        private static readonly ConcurrentDictionary<string, int> SourceWidthCache =
+            new ConcurrentDictionary<string, int>();
+
+        private static int ProbeSourceWidth(string videoPath)
+        {
+            try
+            {
+                var info = new FileInfo(videoPath);
+                string key = videoPath + "|" + info.Length + "|" + info.LastWriteTimeUtc.Ticks;
+                return SourceWidthCache.GetOrAdd(key, _ =>
+                {
+                    MergeProbe.Report report = MergeProbe.Probe(
+                        new List<string> { videoPath }, Media.FindTool("ffprobe.exe"));
+                    return report.Probed && report.Inputs.Count > 0
+                        ? report.Inputs[0].Width
+                        : 0;
+                });
+            }
+            catch
+            {
+                return 0;
+            }
         }
 
         /// <summary>标记名称是否命中筛选词：筛选为空全中；否则包含匹配、忽略大小写。</summary>
@@ -259,10 +310,12 @@ namespace VideoRename
 
             // 先编到同目录临时文件，达标再改名落盘：失败/超限不留半成品，
             // 也不会把已有的同名 GIF 冲掉。
-            string tmp = job.OutputPath + ".tmp.gif";
+            // 临时名带随机后缀：固定名会把用户恰好同名的文件（如 x.gif.tmp.gif）
+            // 覆盖掉再删掉，违反永不覆盖已有文件的规矩。
+            string tmp = BuildTmpPath(job.OutputPath);
             try
             {
-                for (int i = StartStepIndex(duration); i < Ladder.Length; i++)
+                foreach (int i in EffectiveStepIndexes(StartStepIndex(duration), ProbeSourceWidth(job.VideoPath)))
                 {
                     LadderStep step = Ladder[i];
                     string args = BuildArgs(job.VideoPath, start, duration, step, tmp);
@@ -348,6 +401,11 @@ namespace VideoRename
             return string.Format(CultureInfo.InvariantCulture,
                 "-hide_banner -loglevel error -y -threads 2 -ss {0} -t {2} -i \"{1}\" -filter_complex \"{3}\" -loop 0 \"{4}\"",
                 s, video, d, filter, outputPath);
+        }
+
+        internal static string BuildTmpPath(string outputPath)
+        {
+            return outputPath + "." + Guid.NewGuid().ToString("N") + ".tmp.gif";
         }
 
         private static void TryDelete(string path)

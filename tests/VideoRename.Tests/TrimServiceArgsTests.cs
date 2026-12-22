@@ -170,5 +170,34 @@ string args = TrimService.BuildReencodeMergeArgs(report, @"D:\out\merged.mp4");
 Assert.Contains("scale=1080:1920", args);
 Assert.Contains("fps=60", args);
 }
+[Fact]
+public void BuildReencodeMergeArgs_OddReferenceDims_RoundedDownToEven()
+{
+// 奇数宽高不靠 ffmpeg 静默裁边：yuv420p+x264 要偶数，719 -> 718。
+MergeProbe.Report report = ReencodeReport(
+ReencodeSpec(@"D:\v\a.mp4", 0, 1),
+ReencodeSpec(@"D:\v\b.mp4", 0, 1));
+report.Inputs[0].Width = 719;
+report.Inputs[0].Height = 1279;
+
+string args = TrimService.BuildReencodeMergeArgs(report, @"D:\out\merged.mp4");
+
+Assert.Contains("scale=718:1278", args);
+}
+
+[Fact]
+public void BuildReencodeMergeArgs_ZeroDurationSilence_NeverEmitsTZero()
+{
+// anullsrc -t 0 会让 concat filter 挂死到超时（实测），时长必须钳底。
+MergeProbe.Report report = ReencodeReport(
+ReencodeSpec(@"D:\v\silent.mp4", 0, -1, duration: 0),
+ReencodeSpec(@"D:\v\a.mp4", 0, 1));
+
+string args = TrimService.BuildReencodeMergeArgs(report, @"D:\out\merged.mp4");
+
+Assert.DoesNotContain("-t 0.000", args);
+Assert.Contains("-t 0.100", args);
+}
+
 }
 }

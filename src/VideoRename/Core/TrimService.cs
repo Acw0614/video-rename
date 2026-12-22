@@ -150,15 +150,18 @@ namespace VideoRename
                 if (run.TimedOut)
                 {
                     result.Error = "合并超时";
+                    TryDelete(outputPath); // 半成品不留（与 MergeVideos 同规矩）
                     return result;
                 }
                 if (run.Canceled)
                 {
                     result.Error = "合并已取消";
+                    TryDelete(outputPath);
                     return result;
                 }
                 if (run.ExitCode != 0)
                 {
+                    TryDelete(outputPath);
                     result.Error = string.IsNullOrWhiteSpace(run.StandardError)
                         ? "合并失败"
                         : "合并失败: " + ErrorMessages.Friendly(run.StandardError);
@@ -334,7 +337,6 @@ namespace VideoRename
             args.Append("-hide_banner -loglevel error -y");
 
             var inputs = probe.Inputs;
-            var lavfiInputs = new List<string>();
             for (int i = 0; i < inputs.Count; i++)
             {
                 args.Append(" -i \"").Append(inputs[i].Path).Append('"');
@@ -344,17 +346,23 @@ namespace VideoRename
             foreach (MergeProbe.InputSpec spec in inputs)
             {
                 if (spec.HasAudio) continue;
-                lavfiInputs.Add(spec.Path);
+                // 时长兜底：-t 0 的 anullsrc 会让 concat filter 挂死（实测），
+                // 探测层已拦无音轨无时长，这里再钳一层防手工构造的 Report。
                 args.Append(" -f lavfi -t ")
-                    .Append(spec.Duration.ToString("F3", CultureInfo.InvariantCulture))
+                    .Append(Math.Max(spec.Duration, 0.1).ToString("F3", CultureInfo.InvariantCulture))
                     .Append(" -i anullsrc=r=44100:cl=stereo");
             }
 
             MergeProbe.InputSpec reference = probe.Reference;
             int width = reference != null && reference.Width > 0 ? reference.Width : 1280;
             int height = reference != null && reference.Height > 0 ? reference.Height : 720;
+            // yuv420p + libx264 要求偶数宽高；奇数参考尺寸（如 719 宽）向下取偶，
+            // 不靠 ffmpeg 静默裁边（实测 719 会被裁成 718 且不报错，结果不可控）。
+            width = Math.Max(2, width - width % 2);
+            height = Math.Max(2, height - height % 2);
             double fps = reference != null ? MergeProbe.ParseRational(reference.FrameRate) : 0;
             if (fps <= 0) fps = 30;
+            string fpsText = fps.ToString("0.###", CultureInfo.InvariantCulture);
 
             var filters = new List<string>();
             var concatParts = new List<string>();
@@ -365,7 +373,7 @@ namespace VideoRename
                 filters.Add(string.Format(
                     CultureInfo.InvariantCulture,
                     "[{0}:{1}]scale={2}:{3}:force_original_aspect_ratio=decrease,pad={2}:{3}:(ow-iw)/2:(oh-ih)/2,fps={4},format=yuv420p[v{5}]",
-                    i, spec.VideoStreamIndex, width, height, fps, i));
+                    i, spec.VideoStreamIndex, width, height, fpsText, i));
                 if (spec.HasAudio)
                 {
                     filters.Add(string.Format(

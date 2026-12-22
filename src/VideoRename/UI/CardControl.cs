@@ -23,6 +23,7 @@ namespace VideoRename
         private Point rightMergeStartPt;
         private Control rightMergeSender;
         private Point dragStartPt;
+        private Control dragSender;
         private Panel thumb;
         private Label lblName;
         private Label lblMeta;
@@ -170,6 +171,7 @@ namespace VideoRename
                 dragArmed = true;
                 dragMoved = false;
                 dragStartPt = e.Location;
+                dragSender = sender as Control;
             }
             else if (e.Button == MouseButtons.Right && selected && !Item.isImage)
             {
@@ -231,6 +233,18 @@ namespace VideoRename
             if (dragArmed)
             {
                 dragArmed = false;
+                // 快拖丢了 MouseMove 时 dragMoved 与框选抑制标志都没置位，
+                // 靠松开距离兜底（与右键合并同一阈值）：远离按下点是拖动，
+                // 不切换选中。坐标与按下点同属一个控件才可比。
+                bool inPlace = sender as Control == dragSender &&
+                    MainForm.IsInPlaceClick(dragStartPt, e.Location);
+                dragSender = null;
+                if (!inPlace)
+                {
+                    if (owner != null)
+                        owner.ConsumeBoxSelectClickSuppression(sender as Control);
+                    return;
+                }
                 // 从卡片拖动框选后松开不应再切换这张卡的选中状态。
                 if (owner.ConsumeBoxSelectClickSuppression(sender as Control))
                     return;
@@ -248,6 +262,7 @@ namespace VideoRename
         {
             dragArmed = false;
             dragMoved = false;
+            dragSender = null;
             rightMergeArmed = false;
             rightMergeSender = null;
         }

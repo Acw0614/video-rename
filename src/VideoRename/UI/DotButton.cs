@@ -29,7 +29,7 @@ namespace VideoRename
         {
             MouseButtons button = lastMouseDownButton;
             lastMouseDownButton = MouseButtons.None;
-            if (button == MouseButtons.Right || button == MouseButtons.Middle)
+            if (!GhostButton.ShouldFireClick(button))
                 return;
             base.OnClick(e);
         }

@@ -311,5 +311,51 @@ namespace VideoRename.Tests
             Assert.True(tIdx >= 0 && iIdx >= 0);
             Assert.True(tIdx < iIdx, "-t 必须放在 -i 之前（输入侧），否则会喂全片进滤镜链");
         }
+
+        [Fact]
+        public void EffectiveStepIndexes_SkipsDuplicateEffectiveSteps()
+        {
+            // 源宽 480、起始档 2（720/12）：720/640/560/480 四档有效宽都是 480，
+            // 帧率颜色相同，编出来逐字节一样（实测 md5 相同），只留第一档。
+            var idx = GifExportService.EffectiveStepIndexes(2, 480);
+            Assert.Equal(new[] { 2, 6, 7, 8, 9, 10, 11, 12 }, idx);
+        }
+
+        [Fact]
+        public void EffectiveStepIndexes_Property_NoDuplicateEffectiveTuples()
+        {
+            foreach (int srcW in new[] { 0, 200, 320, 480, 720, 1280, 3840 })
+            {
+                for (int start = 0; start < GifExportService.Ladder.Length; start++)
+                {
+                    var idx = GifExportService.EffectiveStepIndexes(start, srcW);
+                    Assert.Equal(start, idx[0]);
+                    Assert.Equal(GifExportService.Ladder.Length - 1, idx[idx.Count - 1]);
+                    var seen = new HashSet<string>();
+                    for (int k = 0; k < idx.Count; k++)
+                    {
+                        if (k > 0) Assert.True(idx[k] > idx[k - 1]);
+                        var step = GifExportService.Ladder[idx[k]];
+                        int eff = srcW > 0 ? Math.Min(step.Width, srcW) : step.Width;
+                        Assert.True(seen.Add($"{eff}/{step.Fps}/{step.Colors}"));
+                    }
+                    if (srcW == 0)
+                        Assert.Equal(GifExportService.Ladder.Length - start, idx.Count);
+                }
+            }
+        }
+
+        [Fact]
+        public void BuildTmpPath_IsUniqueAndNeverFixedName()
+        {
+            // 固定临时名会覆盖用户恰好同名的文件，违反永不覆盖。
+            var seen = new HashSet<string>();
+            for (int i = 0; i < 1000; i++)
+            {
+                string tmp = GifExportService.BuildTmpPath(@"D:\gif\a_b.gif");
+                Assert.NotEqual(@"D:\gif\a_b.gif.tmp.gif", tmp);
+                Assert.True(seen.Add(tmp));
+            }
+        }
     }
 }

@@ -73,6 +73,10 @@ namespace VideoRename
         [DllImport("gdi32.dll")]
         private static extern bool DeleteObject(IntPtr hObject);
 
+        // 复用的贴图缓冲：拖动中 MouseMove 高频调用，尺寸不变时不重新分配
+        // 整幅位图（900x600 约 2MB/次），只重画内容。
+        private Bitmap bandBitmap;
+
         public SelectionBandOverlay()
         {
             FormBorderStyle = FormBorderStyle.None;
@@ -112,8 +116,15 @@ namespace VideoRename
                 Show(owner);
 
             // Format32bppPArgb：UpdateLayeredWindow 要求预乘 alpha。
-            using (var bitmap = new Bitmap(
-                screenRect.Width, screenRect.Height, PixelFormat.Format32bppPArgb))
+            if (bandBitmap == null ||
+                bandBitmap.Width != screenRect.Width ||
+                bandBitmap.Height != screenRect.Height)
+            {
+                bandBitmap?.Dispose();
+                bandBitmap = new Bitmap(
+                    screenRect.Width, screenRect.Height, PixelFormat.Format32bppPArgb);
+            }
+            Bitmap bitmap = bandBitmap;
             {
                 using (Graphics g = Graphics.FromImage(bitmap))
                 {
@@ -160,6 +171,16 @@ namespace VideoRename
         public void HideBand()
         {
             if (Visible) Hide();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                bandBitmap?.Dispose();
+                bandBitmap = null;
+            }
+            base.Dispose(disposing);
         }
     }
 }

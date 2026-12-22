@@ -29,11 +29,18 @@ namespace VideoRename
             base.OnMouseDown(e);
         }
 
+        // 只认左键：右键/中键/侧键（XButton1/2）都不触发；None 是键盘触发，放行。
+        // DotButton 共用这一条判定，别在两处各写一份漂移。
+        internal static bool ShouldFireClick(MouseButtons button)
+        {
+            return button == MouseButtons.None || button == MouseButtons.Left;
+        }
+
         protected override void OnClick(EventArgs e)
         {
             MouseButtons button = lastMouseDownButton;
             lastMouseDownButton = MouseButtons.None;
-            if (button == MouseButtons.Right || button == MouseButtons.Middle)
+            if (!ShouldFireClick(button))
                 return;
             base.OnClick(e);
         }

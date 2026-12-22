@@ -74,5 +74,58 @@ namespace VideoRename.Tests
                 Assert.Equal(1, clicks);
             });
         }
+
+        [Theory]
+        [InlineData(0, 0, 3, 3, true)]
+        [InlineData(0, 0, 6, 0, true)]
+        [InlineData(0, 0, 4, 3, false)]
+        [InlineData(100, 100, 100, 200, false)]
+        public void IsInPlaceClick_ManhattanThreshold(int x1, int y1, int x2, int y2, bool expected)
+        {
+            Assert.Equal(expected,
+                MainForm.IsInPlaceClick(new Point(x1, y1), new Point(x2, y2)));
+        }
+
+        [Fact]
+        public void GhostButton_SideButtons_DoNotFireClick()
+        {
+            UiScenario.Run(() =>
+            {
+                using var button = new GhostButton(true) { Text = "剪辑" };
+                int clicks = 0;
+                button.Click += delegate { clicks++; };
+
+                SimulateMouseDownAndClick(button, MouseButtons.XButton1);
+                SimulateMouseDownAndClick(button, MouseButtons.XButton2);
+                Assert.Equal(0, clicks);
+            });
+        }
+
+        [Fact]
+        public void CardControl_LeftFastDrag_DoesNotToggleSelection()
+        {
+            // 快拖丢 MouseMove 时 dragMoved/抑制标志都没置位，靠松开距离兜底，
+            // 与右键合并同一阈值。owner 传 null：快拖路径在碰 owner 前就返回。
+            UiScenario.Run(() =>
+            {
+                var item = new VideoItem
+                {
+                    path = @"C:\no-such\a.mp4",
+                    name = "a.mp4",
+                    isImage = false,
+                    status = "待处理",
+                    statusColor = Color.White
+                };
+                using var card = new CardControl(item, null);
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                var down = typeof(CardControl).GetMethod("Card_MouseDown", flags);
+                var up = typeof(CardControl).GetMethod("Card_MouseUp", flags);
+
+                down.Invoke(card, new object[] { card, new MouseEventArgs(MouseButtons.Left, 1, 10, 10, 0) });
+                up.Invoke(card, new object[] { card, new MouseEventArgs(MouseButtons.Left, 1, 200, 10, 0) });
+
+                Assert.False(card.Selected);
+            });
+        }
     }
 }

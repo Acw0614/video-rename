@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Linq;
 using VideoRename;
 using Xunit;
 
@@ -70,6 +72,28 @@ namespace VideoRename.Tests
             });
             Assert.Empty(scope.Videos);
             Assert.Equal("cover.jpg", scope.CoverImage);
+        }
+
+        [Fact]
+        public void MergeSelectionScope_Property_MatchesOracle()
+        {
+            var rng = new Random(20261222);
+            for (int iter = 0; iter < 20000; iter++)
+            {
+                int n = rng.Next(0, 8);
+                var entries = new List<(string, bool, bool)>();
+                for (int i = 0; i < n; i++)
+                    entries.Add(($"f{i}.mp4", rng.Next(3) == 0, rng.Next(2) == 0));
+
+                var scope = MainForm.MergeSelectionScope(entries);
+
+                Assert.Equal(
+                    entries.Where(e => e.Item3 && !e.Item2).Select(e => e.Item1).ToList(),
+                    scope.Videos);
+                Assert.Equal(
+                    entries.Where(e => e.Item3 && e.Item2).Select(e => e.Item1).FirstOrDefault(),
+                    scope.CoverImage);
+            }
         }
     }
 }

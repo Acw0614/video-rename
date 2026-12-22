@@ -458,8 +458,7 @@ namespace VideoRename
             if (!boxSelecting)
             {
                 // 与卡片拖动同一阈值：移动太小算普通点击，原行为保持不变。
-                if (Math.Abs(boxSelectCurrentFormPoint.X - boxSelectStartFormPoint.X) +
-                    Math.Abs(boxSelectCurrentFormPoint.Y - boxSelectStartFormPoint.Y) <= 6)
+                if (IsInPlaceClick(boxSelectStartFormPoint, boxSelectCurrentFormPoint))
                     return;
                 boxSelecting = true;
                 // 跨过阈值立刻置抑制标志：卡片 MouseUp 等处理器订阅更早、
@@ -468,7 +467,11 @@ namespace VideoRename
                 boxSelectSuppressClickControl = boxSelectOrigin;
                 boxSelectScrollTimer.Start();
             }
-            boxSelectCurrentContent = FormPointToCardsContent(boxSelectCurrentFormPoint);
+            Point newContent = FormPointToCardsContent(boxSelectCurrentFormPoint);
+            // MouseMove 高频触发，内容坐标没变时选中与填充都不用重做：
+            // Apply 是 O(卡片数)，Draw 要整幅位图重贴，纯浪费。
+            if (newContent == boxSelectCurrentContent) return;
+            boxSelectCurrentContent = newContent;
             ApplyCardBoxSelection();
             DrawBoxSelectionFrame();
         }
@@ -505,7 +508,11 @@ namespace VideoRename
             Control clickOrigin = boxSelectOrigin;
             Point releaseFormPoint = boxSelectCurrentFormPoint;
             bool wasLeft = boxSelectButton == MouseButtons.Left;
+            bool inPlace = IsInPlaceClick(boxSelectStartFormPoint, releaseFormPoint);
             EndCardBoxSelection();
+            // 快拖丢了 MouseMove 时 boxSelecting 还没置位，松开点已远离按下点：
+            // 这是拖动不是点击，别清选中、别弹选文件框。
+            if (!inPlace) return;
             // 右键普通点击（未拖动）不在这里做事：已选卡片的合并由
             // 卡片自己的 MouseUp 触发，其余右键点击保持原样无动作。
             if (!wasLeft) return;
@@ -571,6 +578,15 @@ namespace VideoRename
             int w = Math.Abs(boxSelectCurrentContent.X - boxSelectStartContent.X);
             int h = Math.Abs(boxSelectCurrentContent.Y - boxSelectStartContent.Y);
             return new Rectangle(x, y, w, h);
+        }
+
+        // 原地点击判定（纯逻辑，单测覆盖）：松开点离按下点曼哈顿距离 ≤6px
+        // 才算点击。快拖时 MouseMove 可能被合并/丢失，框选逻辑没机会置抑制
+        // 标志，松开时靠距离兜底——右键合并已用同一阈值，左键切换选中、
+        // 点空白清选中、点拖放区选文件同样要防快拖误触。
+        internal static bool IsInPlaceClick(Point down, Point up)
+        {
+            return Math.Abs(up.X - down.X) + Math.Abs(up.Y - down.Y) <= 6;
         }
 
         // 框选集合运算（纯逻辑，单测覆盖）：左键叠加 = 原选中 ∪ 框内；
