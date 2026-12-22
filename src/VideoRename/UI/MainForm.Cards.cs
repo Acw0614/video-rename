@@ -784,18 +784,44 @@ namespace VideoRename
                 .ToList();
         }
 
-        // 右击合并时取所有选中卡片的视频路径（图片不能参与合并；无选中返回空列表）。
-        internal List<string> GetSelectedCardPaths()
+        // 合并范围（纯逻辑，单测覆盖）：选中的视频进拼接列表（列表顺序）；
+        // 选中的图片不进拼接，第一张作合并后视频的封面（多张取第一张）；
+        // 未选中的一概不算。
+        internal static (List<string> Videos, string CoverImage) MergeSelectionScope(
+            IEnumerable<(string Path, bool IsImage, bool Selected)> entries)
         {
-            List<string> paths = new List<string>();
-            foreach (CardControl card in cards)
+            var videos = new List<string>();
+            string cover = null;
+            foreach (var e in entries)
             {
-                if (card.Selected && !card.Item.isImage)
+                if (!e.Selected) continue;
+                if (e.IsImage)
                 {
-                    paths.Add(card.Item.path);
+                    if (cover == null) cover = e.Path;
+                }
+                else
+                {
+                    videos.Add(e.Path);
                 }
             }
-            return paths;
+            return (videos, cover);
+        }
+
+        private (List<string> Videos, string CoverImage) GetMergeSelectionScope()
+        {
+            return MergeSelectionScope(cards.Select(c => (c.Item.path, c.Item.isImage, c.Selected)));
+        }
+
+        // 右击合并时取所有选中卡片的视频路径（图片不进拼接；无选中返回空列表）。
+        internal List<string> GetSelectedCardPaths()
+        {
+            return GetMergeSelectionScope().Videos;
+        }
+
+        // 选中含图片时取第一张作合并后封面；没选图片返回 null。
+        internal string GetSelectedCoverImagePath()
+        {
+            return GetMergeSelectionScope().CoverImage;
         }
 
         // 底栏上下文按钮：有选中=「移除选中」，无选中=「清空列表」。

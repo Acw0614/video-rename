@@ -236,9 +236,17 @@ namespace VideoRename
                 }
                 if (run.ExitCode != 0)
                 {
-                    result.Error = string.IsNullOrWhiteSpace(run.StandardError)
+                    // Invalid data / moov 缺失 = 某个输入根本解析不了（文件损坏、
+                    // 下载不完整或扩展名与实际格式不符），与编码参数不一致无关：
+                    // 实测分辨率/编码/带封面不一致时 concat 流复制并不报这个错。
+                    // 提示要指到真因，别让用户去怀疑选中范围。
+                    string stderr = run.StandardError ?? string.Empty;
+                    result.Error = string.IsNullOrWhiteSpace(stderr)
                         ? "拼接失败（各视频编码参数可能不一致）"
-                        : "拼接失败: " + ErrorMessages.Friendly(run.StandardError);
+                        : (stderr.IndexOf("Invalid data", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                           stderr.IndexOf("moov atom not found", StringComparison.OrdinalIgnoreCase) >= 0)
+                            ? "拼接失败：有输入文件损坏或不是有效视频，请逐个播放检查"
+                            : "拼接失败: " + ErrorMessages.Friendly(stderr);
                     return result;
                 }
                 if (!File.Exists(outputPath))

@@ -521,7 +521,9 @@ namespace VideoRename
         }
 
         // 多视频合并：另存为「目标名_merged.ext」，书签按累计时长整体后移。
-        public void OpenMergeCut(List<string> videoPaths, VideoItem target)
+        // 选中含图片时 coverImagePath 非空：图片不进拼接，合并成功后
+        // 用现有 SetCover 把它嵌入为合并后视频的封面。
+        public void OpenMergeCut(List<string> videoPaths, VideoItem target, string coverImagePath = null)
         {
             if (Media.FindTool("ffmpeg.exe") == null)
             {
@@ -569,10 +571,32 @@ namespace VideoRename
                         return;
                     }
                     SyncMergeBookmarks(videos, outPath);
+                    // 选中含图片：把图片嵌入为合并后视频的封面（复用开始处理
+                    // 写封面同一套 SetCover）。封面失败不推翻合并结果，
+                    // 状态栏单独报封面失败，合并产物保留。
+                    bool coverOk = true;
+                    string coverError = null;
+                    if (!string.IsNullOrEmpty(coverImagePath))
+                    {
+                        coverOk = Media.SetCover(outPath, coverImagePath);
+                        if (!coverOk)
+                        {
+                            coverError = Media.LastError;
+                            Logger.Warn($"合并封面嵌入失败：{coverError}");
+                        }
+                    }
                     UiThread.InvokeAsync(this, delegate
                     {
                         SetRunButtonState(running: false);
-                        SetStatus("合并完成：" + Path.GetFileName(outPath), Theme.Ok);
+                        if (string.IsNullOrEmpty(coverImagePath))
+                            SetStatus("合并完成：" + Path.GetFileName(outPath), Theme.Ok);
+                        else if (coverOk)
+                            SetStatus("合并完成：" + Path.GetFileName(outPath) + "（封面已嵌入）", Theme.Ok);
+                        else
+                            SetStatus("合并完成：" + Path.GetFileName(outPath) +
+                                "，但封面嵌入失败" +
+                                (string.IsNullOrEmpty(coverError) ? "" : "：" + coverError),
+                                Theme.Gold);
                     });
                 }
                 catch (Exception ex)

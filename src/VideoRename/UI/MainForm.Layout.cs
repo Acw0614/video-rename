@@ -55,7 +55,10 @@ namespace VideoRename
             header = new Panel
             {
                 Dock = DockStyle.Top,
-                Height = 64,
+                // 72 而非 64：标题 15pt 粗体在用户字体/DPI 下实际行高超过
+                // 原标签框，字顶被截。加高后与拖放区（y=96）仍留 24px 间隔，
+                // 卡片区起始（158）不变；标题栏拖动区域随 header 本身走。
+                Height = 72,
                 BackColor = Theme.Panel
             };
             // 标题栏白色区域左键拖动移动窗口（在框选 MouseDown 里处理），不参与框选。
@@ -64,21 +67,24 @@ namespace VideoRename
             logo = new Label
             {
                 Text = "淮 · Video Rename",
-                // 高度别压到副标题（y=44）：原来 15+34=49 与副标题框重叠 5px，
-                // 标题标签的底色会盖住副标题文字的上沿。
-                Size = new Size(300, 30),
+                // 标签框给足行高并垂直居中：15pt 粗体实际行高约 32px+，
+                // 原 30px 高贴顶画，字顶被截（用户实机截图）。
+                // 底边 10+36=46，不压副标题（y=48）。
+                Size = new Size(300, 36),
                 Font = new Font("Microsoft YaHei UI", 15f, FontStyle.Bold),
                 ForeColor = Theme.Title,
-                Location = new Point(24, 13)
+                TextAlign = ContentAlignment.MiddleLeft,
+                Location = new Point(24, 10)
             };
             logo.DoubleClick += TitleBar_DoubleClick;
             sub = new Label
             {
                 Text = "批量重命名 · 封面替换 · 画质无损",
-                Size = new Size(460, 20),
+                Size = new Size(460, 22),
                 Font = new Font("Microsoft YaHei UI", 8.5f),
                 ForeColor = Theme.Dim,
-                Location = new Point(24, 44)
+                TextAlign = ContentAlignment.MiddleLeft,
+                Location = new Point(24, 48)
             };
             sub.DoubleClick += TitleBar_DoubleClick;
             btnMin = new DotButton("min");
@@ -411,10 +417,10 @@ namespace VideoRename
             int w = base.ClientSize.Width;
             int h = base.ClientSize.Height;
 
-            btnMin.SetBounds(w - 96, 14, 20, 20);
-            btnMax.SetBounds(w - 68, 14, 20, 20);
-            btnClose.SetBounds(w - 40, 14, 20, 20);
-           darkBtn.SetBounds(w - 124, 14, 20, 20);
+            btnMin.SetBounds(w - 96, 18, 20, 20);
+            btnMax.SetBounds(w - 68, 18, 20, 20);
+            btnClose.SetBounds(w - 40, 18, 20, 20);
+           darkBtn.SetBounds(w - 124, 18, 20, 20);
 
             dropZone.SetBounds(24, 96, w - 48, 50);
 

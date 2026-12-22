@@ -20,6 +20,8 @@ namespace VideoRename
         // 右键按下已选卡片时先记下，松开且未拖动才打开合并：
         // 右键拖动是减选，按下瞬间就开合并窗会挡住减选。
         private bool rightMergeArmed;
+        private Point rightMergeStartPt;
+        private Control rightMergeSender;
         private Point dragStartPt;
         private Panel thumb;
         private Label lblName;
@@ -175,6 +177,8 @@ namespace VideoRename
                 // （菜单只有一项，再弹一层菜单是多余步骤）。
                 // 延到 MouseUp 是因为右键拖动现在是减选，不能按下就开窗。
                 rightMergeArmed = true;
+                rightMergeStartPt = e.Location;
+                rightMergeSender = sender as Control;
             }
         }
 
@@ -199,8 +203,15 @@ namespace VideoRename
                 rightMergeArmed = false;
                 // 右键拖动减选后松开不弹合并；抑制标志由框选逻辑在
                 // 跨过阈值时置位，这里消费掉。松开点在控件外也不合并。
+                // 快拖时 MouseMove 可能被合并/丢失、框选逻辑没机会置抑制标志，
+                // 所以松开点离按下点超过同一阈值（曼哈顿 6px）也按拖动处理，
+                // 不开合并——合并只认原地右键单击。
                 var control = sender as Control;
-                if (armed && control != null &&
+                bool inPlace = control != null && control == rightMergeSender &&
+                    Math.Abs(e.X - rightMergeStartPt.X) +
+                    Math.Abs(e.Y - rightMergeStartPt.Y) <= 6;
+                rightMergeSender = null;
+                if (armed && inPlace &&
                     !owner.ConsumeBoxSelectClickSuppression(control) &&
                     control.ClientRectangle.Contains(e.Location) &&
                     selected && !Item.isImage)
@@ -238,10 +249,12 @@ namespace VideoRename
             dragArmed = false;
             dragMoved = false;
             rightMergeArmed = false;
+            rightMergeSender = null;
         }
 
         // 右击直接合并。只认视频卡片；不足两个时右击什么都不发生
         // （不弹菜单、不开合并窗、也不提示——选中 1 个时就该是这样）。
+        // 选中含图片时图片不进拼接，作合并后视频的封面。
         private void DoMerge()
         {
             List<string> paths = owner.GetSelectedCardPaths();
@@ -249,7 +262,7 @@ namespace VideoRename
             {
                 return;
             }
-            owner.OpenMergeCut(paths, Item);
+            owner.OpenMergeCut(paths, Item, owner.GetSelectedCoverImagePath());
         }
 
         // 高亮的视频卡片上悬浮提示右击合并；没选中或是图片卡片时不提示
