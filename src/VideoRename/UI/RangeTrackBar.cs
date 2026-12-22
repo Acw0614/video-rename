@@ -103,7 +103,7 @@ namespace VideoRename
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
                      ControlStyles.ResizeRedraw | ControlStyles.UserPaint | ControlStyles.Selectable, true);
             TabStop = true;
-            BackColor = Theme.Panel;
+            BackColor = Theme.BG; // 只用在剪辑窗（底色 BG），别用 Panel 拉出一条异色带
             Height = 44;
         }
 

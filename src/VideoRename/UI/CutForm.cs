@@ -281,8 +281,9 @@ namespace VideoRename
             {
                 Dock = DockStyle.Fill,
                 IntegralHeight = false,
-                BackColor = Theme.Panel,
-                ForeColor = Theme.Text
+                BackColor = Theme.Input,
+                ForeColor = Theme.Text,
+                BorderStyle = BorderStyle.FixedSingle
             };
             segArea.Controls.Add(segList, 0, 0);
             // 段列表纵跨全部 4 行（含垫片行），占满整个左侧高度；按钮只占上面 3 行。
@@ -294,7 +295,7 @@ namespace VideoRename
             btnRemoveSeg.Click += delegate { RemoveSelectedSegment(); };
             // 另存：从底部按钮行挪到这里（取消不要了，右上角 × 就是取消）。
             // btnOk 交给它，ApplyTheme 会一直让它保持 Accent 蓝。
-            Button btnSave = NewBtn("另存", Color.White);
+            Button btnSave = NewBtn("另存", Theme.OnAccent);
             btnSave.BackColor = Theme.Accent;
             btnSave.Click += delegate
             {
@@ -317,7 +318,7 @@ namespace VideoRename
                 Dock = DockStyle.Fill,
                 SizeMode = PictureBoxSizeMode.Zoom,
                 BorderStyle = BorderStyle.FixedSingle,
-                BackColor = Color.FromArgb(255, 20, 20, 20)
+                BackColor = Theme.Preview
             };
             picPreview.Paint += (s, e) =>
             {
@@ -464,7 +465,7 @@ namespace VideoRename
             {
                 btnInvert.Text = "反选";
                 btnInvert.BackColor = Theme.Accent;
-                btnInvert.ForeColor = Color.White;
+                btnInvert.ForeColor = Theme.OnAccent;
                 btnInvert.FlatAppearance.BorderColor = Theme.Accent;
             }
             else
@@ -557,8 +558,9 @@ namespace VideoRename
             {
                 Dock = DockStyle.Fill,
                 IntegralHeight = false,
-                BackColor = Theme.Panel,
+                BackColor = Theme.Input,
                 ForeColor = Theme.Text,
+                BorderStyle = BorderStyle.FixedSingle,
                 AllowDrop = true
             };
             // 合并列表拖动调顺序：拖起一项，放到目标项的上半部分插到它前面、
@@ -678,7 +680,7 @@ namespace VideoRename
             row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130));
             Button cancel = NewBtn(cancelText, Theme.Text);
             cancel.Dock = DockStyle.Right;
-            Button ok = NewBtn(okText, Color.White);
+            Button ok = NewBtn(okText, Theme.OnAccent);
             ok.BackColor = Theme.Accent;
             ok.Dock = DockStyle.Fill;
             ok.Click += delegate
@@ -703,22 +705,23 @@ namespace VideoRename
             if (lblInfo != null) lblInfo.ForeColor = Theme.Dim;
             if (segList != null)
             {
-                segList.BackColor = Theme.Panel;
+                segList.BackColor = Theme.Input;
                 segList.ForeColor = Theme.Text;
             }
             if (mergeList != null)
             {
-                mergeList.BackColor = Theme.Panel;
+                mergeList.BackColor = Theme.Input;
                 mergeList.ForeColor = Theme.Text;
             }
             if (rangeTrack != null) rangeTrack.Invalidate();
-            if (picPreview != null) picPreview.BackColor = Theme.Drop;
+            if (picPreview != null) picPreview.BackColor = Theme.Preview;
             foreach (Button b in btns)
             {
                 if (b != btnOk)
                 {
                     b.BackColor = Theme.Panel;
-                    b.ForeColor = Theme.Text;
+                    // 「添加」金字是语义色，别被统一刷成正文色
+                    b.ForeColor = b.Text == "添加" ? Theme.Gold : Theme.Text;
                     b.FlatAppearance.BorderColor = Theme.Border;
                 }
             }
@@ -729,6 +732,8 @@ namespace VideoRename
         {
             base.OnShown(e);
             ApplyTheme();
+            Theme.ApplyNativeChrome(this);
+            Theme.ApplyNativeParts(this);
             // 打开即为 0 秒游标生成首帧预览。
             SchedulePreview();
         }

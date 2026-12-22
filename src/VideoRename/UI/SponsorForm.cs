@@ -32,7 +32,7 @@ namespace VideoRename
                 Location = new Point(30, 120), 
                 AutoSize = true, 
                 Font = new Font("Microsoft YaHei UI", 11f, FontStyle.Bold), 
-                LinkColor = Theme.Gold 
+                LinkColor = Theme.Gold, ActiveLinkColor = Theme.Gold, VisitedLinkColor = Theme.Dim, BackColor = Theme.Panel
             };
             lnkGitHub.LinkClicked += (s, e) => { try { Process.Start("https://github.com/sponsors"); } catch { } };
 
@@ -42,7 +42,7 @@ namespace VideoRename
                 Location = new Point(30, 170), 
                 AutoSize = true, 
                 Font = new Font("Microsoft YaHei UI", 11f), 
-                LinkColor = Theme.Gold 
+                LinkColor = Theme.Gold, ActiveLinkColor = Theme.Gold, VisitedLinkColor = Theme.Dim, BackColor = Theme.Panel
             };
             lnkAlipay.LinkClicked += (s, e) => { try { Process.Start("https://github.com/sponsors"); } catch { } };
 
@@ -52,7 +52,7 @@ namespace VideoRename
                 Location = new Point(30, 220), 
                 AutoSize = true, 
                 Font = new Font("Microsoft YaHei UI", 11f), 
-                LinkColor = Theme.Gold 
+                LinkColor = Theme.Gold, ActiveLinkColor = Theme.Gold, VisitedLinkColor = Theme.Dim, BackColor = Theme.Panel
             };
             lnkWechat.LinkClicked += (s, e) => { try { Process.Start("https://github.com/sponsors"); } catch { } };
 
@@ -65,10 +65,15 @@ namespace VideoRename
                 ForeColor = Theme.Dim 
             };
 
-            var btnClose = new Button { Text = "关闭", DialogResult = DialogResult.OK, Width = 80, Height = 32, Location = new Point(340, 340) };
+            var btnClose = new Button { Text = "关闭", DialogResult = DialogResult.OK, Width = 80, Height = 32, Location = new Point(340, 340),
+                FlatStyle = FlatStyle.Flat, BackColor = Theme.Accent, ForeColor = Theme.OnAccent,
+                Font = new Font("Microsoft YaHei UI", 9f) };
+            btnClose.FlatAppearance.BorderColor = Theme.Accent;
 
             Controls.AddRange(new Control[] { lbl, lnkGitHub, lnkAlipay, lnkWechat, lblNote, btnClose });
             AcceptButton = btnClose;
+            Theme.ApplyNativeChrome(this);
+            Theme.ApplyNativeParts(this);
         }
     }
 }

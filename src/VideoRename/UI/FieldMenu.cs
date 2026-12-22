@@ -52,7 +52,10 @@ namespace VideoRename
                 _toolTip.SetToolTip(menuPanel, null);
                 menuPanel.Invalidate();
             };
-            _toolTip = new ToolTip { InitialDelay = 300, ReshowDelay = 200, ShowAlways = true };
+            _toolTip = Theme.NewToolTip();
+            _toolTip.InitialDelay = 300;
+            _toolTip.ReshowDelay = 200;
+            _toolTip.ShowAlways = true;
 
             base.Controls.Add(menuPanel);
         }

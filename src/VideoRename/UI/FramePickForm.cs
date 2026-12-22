@@ -282,7 +282,7 @@ var timeInputPanel = new TableLayoutPanel
                  Height = 32,
                  FlatStyle = FlatStyle.Flat,
                  BackColor = Theme.Accent,
-                ForeColor = Color.White,
+                ForeColor = Theme.OnAccent,
                 Font = new Font("Microsoft YaHei UI", 9f),
                 Margin = new Padding(0, 4, 0, 4)
             };
@@ -299,7 +299,7 @@ var timeInputPanel = new TableLayoutPanel
                 Dock = DockStyle.Fill,
                 SizeMode = PictureBoxSizeMode.Zoom,
                 BorderStyle = BorderStyle.FixedSingle,
-                BackColor = Color.FromArgb(255, 20, 20, 20),
+                BackColor = Theme.Preview,
                 Margin = new Padding(0, 8, 0, 0)
             };
             picPreview.Paint += (s, e) => {
@@ -313,7 +313,7 @@ var timeInputPanel = new TableLayoutPanel
             mainLayout.Controls.Add(picPreview, 0, 3);
             picPreview.Cursor = Cursors.Hand;
             picPreview.Click += (s, e) => { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(videoPath) { UseShellExecute = true }); } catch (Exception openEx) { Logger.Warn($"打开视频失败：{openEx.Message}"); } };
-            var previewTip = new ToolTip();
+            var previewTip = Theme.NewToolTip();
             previewTip.SetToolTip(picPreview, "点击播放视频");
 
            AcceptButton = btnOk; 
@@ -332,6 +332,8 @@ var timeInputPanel = new TableLayoutPanel
             // Generate initial preview
             SchedulePreview();
             ApplyTheme();
+            Theme.ApplyNativeChrome(this);
+            Theme.ApplyNativeParts(this);
 
             AttachFocusRelease(this);
         }
@@ -491,7 +493,7 @@ public void StopPreview()
             }
            if (txtTime != null)
            {
-                txtTime.BackColor = Theme.Panel;
+                txtTime.BackColor = Theme.Input;
                 txtTime.ForeColor = Theme.Dim;
                 UpdateSegmentColors();
            }
@@ -503,12 +505,12 @@ public void StopPreview()
             {
                 btnOk.BackColor = Theme.Accent;
                 btnOk.FlatAppearance.BorderColor = Theme.Accent;
-                btnOk.ForeColor = Color.White;
+                btnOk.ForeColor = Theme.OnAccent;
             }
 
             if (picPreview != null)
             {
-                picPreview.BackColor = Theme.Drop;
+                picPreview.BackColor = Theme.Preview;
             }
             foreach (Control c in Controls)
             {

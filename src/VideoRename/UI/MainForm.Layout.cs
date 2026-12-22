@@ -148,7 +148,7 @@ namespace VideoRename
             cardsPanel.DragDrop += DropZone_DragDrop;
             cardsPanel.Paint += delegate(object s, PaintEventArgs e)
             {
-                using (Pen pen = new Pen(Theme.Dark ? Color.FromArgb(255, 120, 120, 120) : Color.FromArgb(255, 180, 180, 180), 1.4f))
+                using (Pen pen = new Pen(Theme.Dimmer, 1.4f))
                 {
                     pen.DashStyle = DashStyle.Dash;
                     e.Graphics.DrawRectangle(pen, 0, 0, cardsPanel.Width - 1, cardsPanel.Height - 1);
@@ -391,7 +391,7 @@ namespace VideoRename
 
         private void SetupTooltips()
         {
-            tt = new ToolTip();
+            tt = Theme.NewToolTip();
             tt.SetToolTip(btnRun, "开始处理：重命名所有视频并写入封面（有选中时只处理选中的）");
             tt.SetToolTip(btnExportGif, "按书签标记批量导出 GIF：每个标记一个，不超过 2MB，可按标记名称筛选");
              tt.SetToolTip(btnRestoreCover, "重置封面：提取视频画面作为新封面并清除旧封面（有选中时只重置选中的）");

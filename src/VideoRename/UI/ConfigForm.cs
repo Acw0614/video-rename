@@ -139,7 +139,7 @@ namespace VideoRename
                 AutoSize = false,
                 MinimumSize = new Size(0, 38),
                Font = new Font("Microsoft YaHei UI", 9f),
-               BackColor = Theme.Panel,
+               BackColor = Theme.Input,
                ForeColor = Theme.Text,
                BorderStyle = BorderStyle.FixedSingle,
                Margin = new Padding(0, 3, 8, 3)
@@ -211,7 +211,7 @@ namespace VideoRename
                 Size = new Size(120, 38),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Theme.Accent,
-                ForeColor = Color.White,
+                ForeColor = Theme.OnAccent,
                 Font = new Font("Microsoft YaHei UI", 9f),
                 Margin = new Padding(0, 3, 0, 3)
             };
@@ -231,10 +231,12 @@ namespace VideoRename
                 }
             };
 
-            AcceptButton = btnOk; 
+            AcceptButton = btnOk;
             CancelButton = btnOk;
-            
+
             ApplyTheme();
+            Theme.ApplyNativeChrome(this);
+            Theme.ApplyNativeParts(this);
         }
 
         public void ApplyTheme() {
@@ -242,7 +244,7 @@ namespace VideoRename
             ForeColor = Theme.Text;
             txtTemplate.BackColor = Theme.Panel;
             txtTemplate.ApplyTheme();
-            txtCover.BackColor = Theme.Panel;
+            txtCover.BackColor = Theme.Input;
             txtCover.ForeColor = Theme.Text;
             btnDefault.BackColor = Theme.Panel;
             btnDefault.ForeColor = Theme.Text;
@@ -252,7 +254,7 @@ namespace VideoRename
             btnClearCover.FlatAppearance.BorderColor = Theme.Border;
             btnOk.BackColor = Theme.Accent;
             btnOk.FlatAppearance.BorderColor = Theme.Accent;
-            btnOk.ForeColor = Color.White;
+            btnOk.ForeColor = Theme.OnAccent;
             btnCancel.BackColor = Theme.Panel;
             btnCancel.FlatAppearance.BorderColor = Theme.Border;
             btnCancel.ForeColor = Theme.Text;

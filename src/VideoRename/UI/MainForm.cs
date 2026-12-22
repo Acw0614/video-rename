@@ -194,8 +194,15 @@ namespace VideoRename
             statusLabel.ForeColor = Theme.Dim;
             helpBtn.ForeColor = Theme.Dim;
             sponsorBtn.ForeColor = Theme.Dim;
+            versionStatus.ForeColor = Theme.Dimmer;
             bar.BackColor = Theme.BG;
             darkBtn.Invalidate();
+            btnMin.Invalidate();
+            btnMax.Invalidate();
+            btnClose.Invalidate();
+            // Flat 按钮悬停/按下色与滚动条随主题刷新
+            Theme.ApplyNativeParts(this);
+            Theme.StyleToolTip(tt);
             foreach (CardControl card in cards)
             {
                 card.ApplyTheme();

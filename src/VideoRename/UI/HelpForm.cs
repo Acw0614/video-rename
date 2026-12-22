@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
 
@@ -48,12 +49,15 @@ namespace VideoRename
                 new { Title = "常见问题", Body = "Q: 封面写入失败？\nA: 请关闭播放器或预览窗格后重试，确保 ffmpeg.exe 在程序目录下\n\nQ: 封面显示不对？\nA: 用\"重置封面\"重新处理，会清除旧封面流\n\nQ: 剪辑窗总时长显示\"未知\"？\nA: ffprobe 没读到该视频的时长，请确认 ffprobe.exe 在程序目录下；\n   读不到时长时滑尺只能拖到 0 点，剪辑没法正常定段。\n\nQ: 状态栏出现\"附属文件未跟随：xxx\"？\nA: 视频已改名成功，只是同名的书签/字幕/图片没跟上，\n   通常是播放器正开着占用该文件，或同名目标已被别的文件占用。\n   注意：再点一次\"开始处理\"补不上（视频名已经不变），\n   请到文件夹里把该文件手动改成与新视频同名（只改主文件名部分）\n\nQ: 怎么确认跑的是哪一版？\nA: 主窗口右下角版本号后带构建时间（如 v1.5 · 12-21 22:00），\n   报问题时把这个时间一起发出来" }
             };
 
-            int y = 8;
             var titleFont = new Font("Microsoft YaHei UI", 11f, FontStyle.Bold);
             var bodyFont = new Font("Microsoft YaHei UI", 9.5f);
-            var titleColor = Theme.Accent;
+            var titleColor = Theme.AccentText;
             var bodyColor = Theme.Text;
 
+            // 正文标签限宽自动换行：原来 AutoSize 不限宽，长行撑出横向
+            // 滚动条，夜间模式下底部一条原生白色横条（用户截图）。
+            // 限宽后只剩纵向滚动，横向滚动条不再出现。
+            var pairs = new List<(Label Title, Label Body)>();
             foreach (var sec in sections)
             {
                 var lblTitle = new Label
@@ -61,25 +65,41 @@ namespace VideoRename
                     Text = sec.Title,
                     Font = titleFont,
                     ForeColor = titleColor,
-                    Location = new Point(0, y),
                     AutoSize = true,
                     BackColor = Theme.Panel
                 };
-                pnl.Controls.Add(lblTitle);
-                y += lblTitle.PreferredHeight + 2;
-
                 var lblBody = new Label
                 {
                     Text = sec.Body,
                     Font = bodyFont,
                     ForeColor = bodyColor,
-                    Location = new Point(16, y),
                     AutoSize = true,
                     BackColor = Theme.Panel
                 };
+                pnl.Controls.Add(lblTitle);
                 pnl.Controls.Add(lblBody);
-                y += lblBody.PreferredHeight + 14;
+                pairs.Add((lblTitle, lblBody));
             }
+
+            void LayoutSections()
+            {
+                // 可用宽 = 面板客户区 - 左右 Padding - 纵向滚动条预留
+                int avail = pnl.ClientSize.Width - pnl.Padding.Left - pnl.Padding.Right
+                            - SystemInformation.VerticalScrollBarWidth;
+                if (avail < 200) avail = 200;
+                int y = 8;
+                foreach (var (lblTitle, lblBody) in pairs)
+                {
+                    lblTitle.MaximumSize = new Size(avail, 0);
+                    lblTitle.Location = new Point(0, y);
+                    y += lblTitle.PreferredHeight + 2;
+                    lblBody.MaximumSize = new Size(avail - 16, 0);
+                    lblBody.Location = new Point(16, y);
+                    y += lblBody.PreferredHeight + 14;
+                }
+            }
+            pnl.Resize += delegate { LayoutSections(); };
+            LayoutSections();
 
             layout.Controls.Add(pnl, 0, 0);
             var btnClose = new Button
@@ -91,7 +111,7 @@ namespace VideoRename
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Theme.Accent,
-                ForeColor = Color.White,
+                ForeColor = Theme.OnAccent,
                 Font = new Font("Microsoft YaHei UI", 9f)
             };
             btnClose.FlatAppearance.BorderColor = Theme.Accent;
@@ -102,6 +122,9 @@ namespace VideoRename
             layout.Controls.Add(btnPanel, 0, 1);
             Controls.Add(layout);
             AcceptButton = btnClose;
+            // 标题栏/滚动条原生部件随主题（夜间不再深棕标题栏+白滚动条）
+            Theme.ApplyNativeChrome(this);
+            Theme.ApplyNativeParts(this);
         }
     }
 }

@@ -38,7 +38,7 @@ namespace VideoRename
 
             TabStop = true;
             Font = new Font("Consolas", 12f);
-            BackColor = Theme.Panel;
+            BackColor = Theme.Input;
             ForeColor = Theme.Dim;
             Size = new Size(180, 40);
             Text = "00:00:00.000";

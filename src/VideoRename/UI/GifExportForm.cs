@@ -53,7 +53,10 @@ namespace VideoRename
                 Text = filter ?? string.Empty,
                 Location = new Point(28, 54),
                 Size = new Size(464, 30),
-                Font = new Font("Microsoft YaHei UI", 10.5f)
+                Font = new Font("Microsoft YaHei UI", 10.5f),
+                BackColor = Theme.Input,
+                ForeColor = Theme.Text,
+                BorderStyle = BorderStyle.FixedSingle
             };
             _filterBox.TextChanged += delegate { RefreshCount(); };
 
@@ -73,7 +76,10 @@ namespace VideoRename
                 Location = new Point(28, 214),
                 Size = new Size(352, 30),
                 ReadOnly = true,
-                Font = new Font("Microsoft YaHei UI", 9.5f)
+                Font = new Font("Microsoft YaHei UI", 9.5f),
+                BackColor = Theme.Input,
+                ForeColor = Theme.Text,
+                BorderStyle = BorderStyle.FixedSingle
             };
             var browseButton = MakeButton("选择…", new Point(392, 214));
             browseButton.Size = new Size(100, 30);
@@ -88,6 +94,9 @@ namespace VideoRename
             };
 
             _okButton = MakeButton("开始导出", new Point(272, 322));
+            _okButton.BackColor = Theme.Accent;
+            _okButton.ForeColor = Theme.OnAccent;
+            _okButton.FlatAppearance.BorderColor = Theme.Accent;
             _okButton.Click += delegate { DialogResult = DialogResult.OK; Close(); };
             var cancelButton = MakeButton("取消", new Point(392, 322));
             cancelButton.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
@@ -107,6 +116,8 @@ namespace VideoRename
 
             AcceptButton = _okButton;
             CancelButton = cancelButton;
+            Theme.ApplyNativeChrome(this);
+            Theme.ApplyNativeParts(this);
             RefreshCount();
         }
 
@@ -132,7 +143,10 @@ namespace VideoRename
                 Minimum = 0,
                 Maximum = 30,
                 DecimalPlaces = 1,
-                Increment = 0.5m
+                Increment = 0.5m,
+                BackColor = Theme.Input,
+                ForeColor = Theme.Text,
+                BorderStyle = BorderStyle.FixedSingle
             };
             box.Value = (decimal)Math.Max(0, Math.Min(30, value));
             return box;

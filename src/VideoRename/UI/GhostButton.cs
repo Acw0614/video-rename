@@ -66,24 +66,20 @@ namespace VideoRename
             g.SmoothingMode = SmoothingMode.AntiAlias;
             if (borderless) BackColor = Color.Transparent;
 
+            // 先填底/描边再画字：原来字先画、底后填，非 borderless 时
+            // 填充会把文字整个盖掉。
+            if (!borderless)
+            {
+                Rectangle rect = new Rectangle(1, 1, base.Width - 3, base.Height - 3);
+                Color back = hovered ? Theme.Drop : Theme.Panel;
+                using (SolidBrush brush = new SolidBrush(back))
+                    g.FillRectangle(brush, rect);
+                using (Pen pen = new Pen(Theme.Border, 1f))
+                    g.DrawRectangle(pen, rect);
+            }
+
             TextFormatFlags flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine;
-            if (Enabled)
-            {
-                TextRenderer.DrawText(g, Text, Font, ClientRectangle, ForeColor, flags);
-            }
-            else
-            {
-                TextRenderer.DrawText(g, Text, Font, ClientRectangle, Color.Gray, flags);
-            }
-
-            if (borderless) return;
-
-            Rectangle rect = new Rectangle(1, 1, base.Width - 3, base.Height - 3);
-            Color back = hovered ? Theme.Drop : Theme.Panel;
-            using (SolidBrush brush = new SolidBrush(back))
-                g.FillRectangle(brush, rect);
-            using (Pen pen = new Pen(Theme.Border, 1f))
-                g.DrawRectangle(pen, rect);
+            TextRenderer.DrawText(g, Text, Font, ClientRectangle, Enabled ? ForeColor : Theme.Dimmer, flags);
         }
     }
 }

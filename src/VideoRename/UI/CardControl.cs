@@ -31,6 +31,7 @@ namespace VideoRename
         private bool hover;
         private Image thumbImg;
         private ToolTip mergeTip;
+        private ToolTip toolTip;
         public VideoItem Item { get; private set; }
         public bool ThumbStarted { get; set; }
         public bool Selected
@@ -54,7 +55,7 @@ namespace VideoRename
             {
                 Location = new Point(16, 16),
                 Size = new Size(120, 68),
-                BackColor = Color.FromArgb(32, 32, 32)
+                BackColor = Theme.Preview
             };
             thumb.Paint += Thumb_Paint;
             thumb.MouseClick += delegate(object sender, MouseEventArgs e)
@@ -153,12 +154,12 @@ namespace VideoRename
             thumb.MouseDown += Card_MouseDown;
             thumb.MouseMove += Card_MouseMove;
             thumb.MouseUp += Card_MouseUp;
-            ToolTip toolTip = new ToolTip();
+            toolTip = Theme.NewToolTip();
             toolTip.SetToolTip(thumb, item.isImage ? "封面图片" : "点击播放视频");
             toolTip.SetToolTip(btnFrame, "点击选取视频帧作为封面");
             toolTip.SetToolTip(btnTrim, "点击无损剪辑，另存为新文件");
             // 高亮的视频卡片上悬浮：提示右击合并（右击直接打开合并窗，不再经过一层菜单）。
-            mergeTip = new ToolTip();
+            mergeTip = Theme.NewToolTip();
             UpdateMergeTip();
             base.Resize += delegate { LayoutButtons(); };
             LayoutButtons();
@@ -320,13 +321,19 @@ namespace VideoRename
 
         public void ApplyTheme()
         {
+            // 状态色是导入时按当时主题存进 VideoItem 的，切换主题后
+            // 「待处理/图片封面」两类语义色要按新主题刷新，不然残留旧色。
+            if (Item.status == "待处理") Item.statusColor = Theme.Dim;
+            else if (Item.isImage) Item.statusColor = Theme.Gold;
             BackColor = Theme.Card;
-            thumb.BackColor = Theme.Drop;
+            thumb.BackColor = Theme.Preview;
             lblName.ForeColor = Theme.Text;
             lblMeta.ForeColor = Theme.Dim;
             lblStatus.ForeColor = Item.statusColor;
             btnFrame.ForeColor = Theme.Gold;
             btnTrim.ForeColor = Theme.Gold;
+            Theme.StyleToolTip(toolTip);
+            Theme.StyleToolTip(mergeTip);
             Invalidate();
         }
 
@@ -413,7 +420,7 @@ namespace VideoRename
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
-            using (Pen pen = new Pen(selected ? Theme.Accent : (hover ? Color.FromArgb(255, 201, 168, 118) : Theme.Dimmer), selected ? 2.6f : 1.2f))
+            using (Pen pen = new Pen(selected ? Theme.Accent : (hover ? Theme.HoverBorder : Theme.Dimmer), selected ? 2.6f : 1.2f))
             {
                 Rectangle rect = new Rectangle(1, 1, base.Width - 2, base.Height - 2);
                 e.Graphics.DrawRectangle(pen, rect);
