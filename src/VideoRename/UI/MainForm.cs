@@ -6,7 +6,6 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 using VideoRename;
@@ -101,13 +100,6 @@ namespace VideoRename
 
         private List<VideoItem> items = new List<VideoItem>();
 
-        [DllImport("user32.dll")]
-        private static extern bool ReleaseCapture();
-
-        [DllImport("user32.dll")]
-        private static extern IntPtr SendMessage(IntPtr hWnd, int Msg, IntPtr wParam, IntPtr lParam);
-
-
         public MainForm(List<string> initial)
         {
             base.AutoScaleMode = AutoScaleMode.None;
@@ -143,8 +135,8 @@ namespace VideoRename
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            // 关闭前先擦 XOR 选框，不在屏幕上留残影。
-            EraseBoxSelectionFrame();
+            // 关闭前隐藏并释放选框填充层，不在屏幕上留残影。
+            DisposeBoxSelectionOverlay();
             WindowPlacement.Capture(config, this);
             config.Save();
             ProcessTracker.KillAllTracked();

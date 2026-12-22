@@ -17,6 +17,9 @@ namespace VideoRename
         private MainForm owner;
         private bool dragArmed;
         private bool dragMoved;
+        // 右键按下已选卡片时先记下，松开且未拖动才打开合并：
+        // 右键拖动是减选，按下瞬间就开合并窗会挡住减选。
+        private bool rightMergeArmed;
         private Point dragStartPt;
         private Panel thumb;
         private Label lblName;
@@ -51,10 +54,12 @@ namespace VideoRename
                 BackColor = Color.FromArgb(32, 32, 32)
             };
             thumb.Paint += Thumb_Paint;
-            thumb.Click += delegate
+            thumb.MouseClick += delegate(object sender, MouseEventArgs e)
             {
-                // 从缩略图拖动框选后松开不应误播；普通点击照常播放。
+                // 从缩略图拖动框选/减选后松开不应误播；普通左键点击照常播放。
+                // 抑制标志无论哪个键都要消费，免得残留挡住下一次左键点击。
                 if (owner.ConsumeBoxSelectClickSuppression(thumb)) return;
+                if (e.Button != MouseButtons.Left) return;
                 cardControl.Play(owner);
             };
             // 图片点缩略图没有动作，别用手型/播放提示骗人
@@ -141,10 +146,10 @@ namespace VideoRename
             lblStatus.MouseDown += Card_MouseDown;
             lblStatus.MouseMove += Card_MouseMove;
             lblStatus.MouseUp += Card_MouseUp;
-            // 缩略图：点 = 播放（不切换选中）；MouseUp 只复位。
+            // 缩略图：左键点 = 播放（不切换选中）；MouseUp 复位并处理右键合并。
             thumb.MouseDown += Card_MouseDown;
             thumb.MouseMove += Card_MouseMove;
-            thumb.MouseUp += (s, e) => { dragArmed = false; };
+            thumb.MouseUp += Card_MouseUp;
             ToolTip toolTip = new ToolTip();
             toolTip.SetToolTip(thumb, item.isImage ? "封面图片" : "点击播放视频");
             toolTip.SetToolTip(btnFrame, "点击选取视频帧作为封面");
@@ -166,8 +171,10 @@ namespace VideoRename
             }
             else if (e.Button == MouseButtons.Right && selected && !Item.isImage)
             {
-                // 高亮的视频卡片上右击：直接打开无损合并（菜单只有一项，再弹一层菜单是多余步骤）。
-                DoMerge();
+                // 高亮的视频卡片上右击：松开且未拖动时直接打开无损合并
+                // （菜单只有一项，再弹一层菜单是多余步骤）。
+                // 延到 MouseUp 是因为右键拖动现在是减选，不能按下就开窗。
+                rightMergeArmed = true;
             }
         }
 
@@ -186,6 +193,30 @@ namespace VideoRename
 
         private void Card_MouseUp(object sender, MouseEventArgs e)
         {
+            if (e.Button == MouseButtons.Right)
+            {
+                bool armed = rightMergeArmed;
+                rightMergeArmed = false;
+                // 右键拖动减选后松开不弹合并；抑制标志由框选逻辑在
+                // 跨过阈值时置位，这里消费掉。松开点在控件外也不合并。
+                var control = sender as Control;
+                if (armed && control != null &&
+                    !owner.ConsumeBoxSelectClickSuppression(control) &&
+                    control.ClientRectangle.Contains(e.Location) &&
+                    selected && !Item.isImage)
+                {
+                    DoMerge();
+                }
+                return;
+            }
+            if (e.Button != MouseButtons.Left) return;
+            // 缩略图左键点是播放、不切换选中，MouseUp 只复位
+            // （点击抑制由缩略图自己的 MouseClick 消费）。
+            if (sender == thumb)
+            {
+                dragArmed = false;
+                return;
+            }
             if (dragArmed)
             {
                 dragArmed = false;
@@ -206,6 +237,7 @@ namespace VideoRename
         {
             dragArmed = false;
             dragMoved = false;
+            rightMergeArmed = false;
         }
 
         // 右击直接合并。只认视频卡片；不足两个时右击什么都不发生

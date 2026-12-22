@@ -38,18 +38,14 @@ namespace VideoRename
             SetupCardBoxSelection();
             base.Resize += delegate
             {
-                // 尺寸变化时先擦 XOR 选框，布局与卡片重排全部完成、
-                // 同步重画后再画回，异步重画不会擦掉新框、不留残影。
+                // 尺寸变化时先隐藏选框填充，布局与卡片重排全部完成后再画回。
                 EraseBoxSelectionFrame();
                 boxSelectLayoutInProgress = true;
                 Relayout();
                 LayoutCards();
                 boxSelectLayoutInProgress = false;
                 if (boxSelecting)
-                {
-                    SyncBoxSelectionRepaint();
                     DrawBoxSelectionFrame();
-                }
             };
         }
 
@@ -62,7 +58,7 @@ namespace VideoRename
                 Height = 64,
                 BackColor = Theme.Panel
             };
-            // 标题栏普通拖动用于全窗口框选；Shift+拖动移动窗口在框选 MouseDown 里处理。
+            // 标题栏白色区域左键拖动移动窗口（在框选 MouseDown 里处理），不参与框选。
             // 双击标题栏切换最大化/还原（无边框窗体默认没有这个行为，得自己加）。
             header.DoubleClick += TitleBar_DoubleClick;
             logo = new Label
@@ -151,7 +147,7 @@ namespace VideoRename
                     pen.DashStyle = DashStyle.Dash;
                     e.Graphics.DrawRectangle(pen, 0, 0, cardsPanel.Width - 1, cardsPanel.Height - 1);
                 }
-                // 选框用屏幕 DC 的 XOR 粗框绘制，盖在所有控件之上，不画在面板层。
+                // 选框填充用顶层分层窗口绘制，盖在所有控件之上，不画在面板层。
             };
             base.Controls.Add(cardsPanel);
             overlayTop = new FadeOverlay(top: true)
@@ -333,9 +329,10 @@ namespace VideoRename
             {
                 sponsorBtn.ForeColor = Theme.Dim;
             };
-            sponsorBtn.Click += delegate
+            sponsorBtn.MouseClick += delegate(object sender, MouseEventArgs e)
             {
                 if (ConsumeBoxSelectClickSuppression(sponsorBtn)) return;
+                if (e.Button != MouseButtons.Left) return;
                 ShowSponsor();
             };
             helpBtn = new Label
@@ -355,9 +352,10 @@ namespace VideoRename
             {
                 helpBtn.ForeColor = Theme.Dim;
             };
-            helpBtn.Click += delegate
+            helpBtn.MouseClick += delegate(object sender, MouseEventArgs e)
             {
                 if (ConsumeBoxSelectClickSuppression(helpBtn)) return;
+                if (e.Button != MouseButtons.Left) return;
                 ShowHelp();
             };
             statusLabel = new Label
@@ -407,7 +405,7 @@ namespace VideoRename
 
         private void Relayout()
         {
-            // 布局会移动控件并失效重画；若正框选，先擦 XOR 框，
+            // 布局会移动控件；若正框选，先隐藏选框填充，
             // 画回由 Resize 处理器在 LayoutCards 后统一做。
             EraseBoxSelectionFrame();
             int w = base.ClientSize.Width;
@@ -489,9 +487,7 @@ namespace VideoRename
 
         private void Cards_Scroll(object sender, ScrollEventArgs e)
         {
-            // 框选拖动中滚动（自动滚动或滚轮）先擦 XOR 框，
-            // 本处理器的失效重画才不会擦掉选框像素；末尾再画回。
-            if (boxSelecting) EraseBoxSelectionFrame();
+            // 框选/减选拖动中滚动（自动滚动或滚轮）后更新选中与填充层。
             int num = cardsPanel.VerticalScroll.Maximum - cardsPanel.ClientSize.Height + 1;
             if (num < 0)
             {

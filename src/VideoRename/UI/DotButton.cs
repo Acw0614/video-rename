@@ -7,6 +7,9 @@ namespace VideoRename
     internal class DotButton : Control
     {
         private string kind;
+        // 同 GhostButton：普通 Control 的 Click 左右键都会触发，
+        // 标题栏圆点（最小化/最大化/关闭/夜间）只认左键。
+        private MouseButtons lastMouseDownButton = MouseButtons.None;
         private Color dotColor = Color.FromArgb(255, 200, 195, 184);
 
         public DotButton(string kind)
@@ -14,6 +17,21 @@ namespace VideoRename
             this.kind = kind;
             base.Size = new Size(20, 20);
             Cursor = Cursors.Hand;
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            lastMouseDownButton = e.Button;
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnClick(EventArgs e)
+        {
+            MouseButtons button = lastMouseDownButton;
+            lastMouseDownButton = MouseButtons.None;
+            if (button == MouseButtons.Right || button == MouseButtons.Middle)
+                return;
+            base.OnClick(e);
         }
 
         protected override void OnPaint(PaintEventArgs e)

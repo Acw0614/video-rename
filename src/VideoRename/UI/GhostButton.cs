@@ -9,6 +9,9 @@ namespace VideoRename
     {
         private bool hovered;
         private bool borderless;
+        // 自绘按钮基于普通 Control，Click 事件左右键都会触发；
+        // 记下按下的是哪个键，只让左键（和键盘）触发 Click。
+        private MouseButtons lastMouseDownButton = MouseButtons.None;
 
         public GhostButton(bool borderless)
         {
@@ -18,6 +21,21 @@ namespace VideoRename
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.Selectable | ControlStyles.SupportsTransparentBackColor, true);
             BackColor = Color.Transparent;
             TabStop = false;
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            lastMouseDownButton = e.Button;
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnClick(EventArgs e)
+        {
+            MouseButtons button = lastMouseDownButton;
+            lastMouseDownButton = MouseButtons.None;
+            if (button == MouseButtons.Right || button == MouseButtons.Middle)
+                return;
+            base.OnClick(e);
         }
 
         protected override void OnMouseEnter(EventArgs e)
