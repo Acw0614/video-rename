@@ -458,6 +458,14 @@ namespace VideoRename.Tests
                 bool captureStandardOutput = true, bool captureStandardError = false,
                 CancellationToken cancellationToken = default, Action<Process> processStarted = null)
             {
+                // ffprobe 探测调用不算一次编码：ExportOne 会先探源宽来跳过重复档
+                // （GifExportService.ProbeSourceWidth），那次调用不该计入编码档数。
+                // 返回空输出=探测失败，源宽未知，走完整阶梯（与本测试的预期一致）。
+                if (!string.IsNullOrEmpty(fileName)
+                    && fileName.IndexOf("ffprobe", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return new MediaProcessResult(0, false, false, Array.Empty<byte>(), string.Empty);
+                }
                 Calls++;
                 if (_exitCode!= 0)
                 return new MediaProcessResult(_exitCode, false, false, Array.Empty<byte>(), "fake failure");
