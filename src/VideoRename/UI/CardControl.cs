@@ -45,7 +45,7 @@ namespace VideoRename
             CardControl cardControl = this;
             Item = item;
             base.Height = 96;
-            BackColor = Theme.BG;
+            BackColor = Theme.Card;
             Cursor = Cursors.Hand;
             EventHandler value = delegate { hover = true; Invalidate(); };
             base.MouseEnter += value;
@@ -320,7 +320,7 @@ namespace VideoRename
 
         public void ApplyTheme()
         {
-            BackColor = Theme.BG;
+            BackColor = Theme.Card;
             thumb.BackColor = Theme.Drop;
             lblName.ForeColor = Theme.Text;
             lblMeta.ForeColor = Theme.Dim;
@@ -413,7 +413,7 @@ namespace VideoRename
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
-            using (Pen pen = new Pen(selected ? Theme.Accent : (hover ? Color.FromArgb(255, 201, 168, 118) : Theme.Border), selected ? 2.6f : 1.2f))
+            using (Pen pen = new Pen(selected ? Theme.Accent : (hover ? Color.FromArgb(255, 201, 168, 118) : Theme.Dimmer), selected ? 2.6f : 1.2f))
             {
                 Rectangle rect = new Rectangle(1, 1, base.Width - 2, base.Height - 2);
                 e.Graphics.DrawRectangle(pen, rect);
