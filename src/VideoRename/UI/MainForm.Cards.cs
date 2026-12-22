@@ -883,7 +883,7 @@ namespace VideoRename
             // 卡片改走响应式多列：面板够宽就并排多列，最大化时不再挤在中间一条窄列里。
             // 单列时保持老样子（最宽 800 居中）；多列时卡片铺满整个宽度。
             const int minCardWidth = 520;
-            const int maxCardWidth = 800;
+            const int maxCardWidth = 720;
             const int gap = 16;
             int panelW = cardsPanel.ClientSize.Width;
             int columns = Math.Max(1, (panelW + gap) / (minCardWidth + gap));
