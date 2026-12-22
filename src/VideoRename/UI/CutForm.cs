@@ -285,6 +285,7 @@ namespace VideoRename
                 ForeColor = Theme.Text,
                 BorderStyle = BorderStyle.FixedSingle
             };
+            ScrollBarHider.Attach(segList); // 滚动条整体隐藏，靠滚轮/键盘
             segArea.Controls.Add(segList, 0, 0);
             // 段列表纵跨全部 4 行（含垫片行），占满整个左侧高度；按钮只占上面 3 行。
             segArea.SetRowSpan(segList, 4);
@@ -593,6 +594,7 @@ namespace VideoRename
                 RefreshMergeList();
                 mergeList.SelectedIndex = to;
             };
+            ScrollBarHider.Attach(mergeList);
             listArea.Controls.Add(mergeList, 0, 0);
             listArea.SetRowSpan(mergeList, 2);
             Button btnRemoveItem = NewBtn("删除选中", Theme.Text);
@@ -736,6 +738,30 @@ namespace VideoRename
             Theme.ApplyNativeParts(this);
             // 打开即为 0 秒游标生成首帧预览。
             SchedulePreview();
+        }
+
+        // 列表滚动条隐藏后，悬停滚轮若没被列表原生处理而冒泡到窗体，手动滚 TopIndex。
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x020A) // WM_MOUSEWHEEL
+            {
+                int delta = (short)((m.WParam.ToInt64() >> 16) & 0xFFFF);
+                int x = (short)(m.LParam.ToInt64() & 0xFFFF);
+                int y = (short)((m.LParam.ToInt64() >> 16) & 0xFFFF);
+                foreach (ListBox list in new[] { segList, mergeList })
+                {
+                    if (list != null && list.Visible &&
+                        list.RectangleToScreen(list.ClientRectangle).Contains(x, y))
+                    {
+                        int lines = delta / 120 * 3;
+                        if (lines == 0) lines = delta > 0 ? 1 : -1;
+                        int maxTop = Math.Max(0, list.Items.Count - 1);
+                        list.TopIndex = Math.Max(0, Math.Min(maxTop, list.TopIndex - lines));
+                        return;
+                    }
+                }
+            }
+            base.WndProc(ref m);
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)

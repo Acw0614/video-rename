@@ -133,6 +133,24 @@ namespace VideoRename
         }
 
 
+        // 滚动条整体隐藏后滚轮是卡片列表主要滚动方式：悬停在卡片区时
+        // 把冒泡到窗体的滚轮消息转发给卡片面板（焦点在模板框时也有效）。
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x020A && cardsPanel is SmoothScrollPanel panel) // WM_MOUSEWHEEL
+            {
+                int delta = (short)((m.WParam.ToInt64() >> 16) & 0xFFFF);
+                int x = (short)(m.LParam.ToInt64() & 0xFFFF);
+                int y = (short)((m.LParam.ToInt64() >> 16) & 0xFFFF);
+                if (panel.RectangleToScreen(panel.ClientRectangle).Contains(x, y))
+                {
+                    panel.ScrollByWheelDelta(delta);
+                    return;
+                }
+            }
+            base.WndProc(ref m);
+        }
+
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             // 关闭前隐藏并释放选框填充层，不在屏幕上留残影。

@@ -8,6 +8,27 @@ namespace VideoRename
 
     public class HelpForm : Form
     {
+        private SmoothScrollPanel _helpPanel;
+
+        // 滚轮悬停在正文标签上时消息冒泡到窗体：转发给正文面板滚动
+        // （滚动条隐藏后滚轮是主要滚动方式，不能失效）。
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x020A && _helpPanel != null) // WM_MOUSEWHEEL
+            {
+                int delta = (short)((m.WParam.ToInt64() >> 16) & 0xFFFF);
+                int x = (short)(m.LParam.ToInt64() & 0xFFFF);
+                int y = (short)((m.LParam.ToInt64() >> 16) & 0xFFFF);
+                Rectangle bounds = _helpPanel.RectangleToScreen(_helpPanel.ClientRectangle);
+                if (bounds.Contains(x, y))
+                {
+                    _helpPanel.ScrollByWheelDelta(delta);
+                    return;
+                }
+            }
+            base.WndProc(ref m);
+        }
+
         public HelpForm()
         {
             Text = "使用帮助";
@@ -31,7 +52,7 @@ namespace VideoRename
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48F));
 
             // Name 供测试定位正文面板（断言滚动范围覆盖到最后一行）
-            var pnl = new Panel { Name = "pnlHelpBody", Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Panel, Padding = new Padding(8, 4, 16, 4) };
+            var pnl = new SmoothScrollPanel { Name = "pnlHelpBody", Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Panel, Padding = new Padding(8, 4, 16, 4), WheelStepPixels = 60 };
 
             var sections = new[]
             {
@@ -83,9 +104,8 @@ namespace VideoRename
 
             void LayoutSections()
             {
-                // 可用宽 = 面板客户区 - 左右 Padding - 纵向滚动条预留
-                int avail = pnl.ClientSize.Width - pnl.Padding.Left - pnl.Padding.Right
-                            - SystemInformation.VerticalScrollBarWidth;
+                // 可用宽 = 面板客户区 - 左右 Padding（滚动条整体隐藏，不预留）
+                int avail = pnl.ClientSize.Width - pnl.Padding.Left - pnl.Padding.Right;
                 if (avail < 200) avail = 200;
                 int y = 8;
                 foreach (var (lblTitle, lblBody) in pairs)
@@ -122,7 +142,22 @@ namespace VideoRename
             layout.Controls.Add(btnPanel, 0, 1);
             Controls.Add(layout);
             AcceptButton = btnClose;
-            // 标题栏/滚动条原生部件随主题（夜间不再深棕标题栏+白滚动条）
+            // 标题栏原生部件随主题（夜间不再深棕标题栏）；滚动条整体隐藏，靠滚轮/键盘滚动
+            KeyPreview = true;
+            KeyDown += delegate(object sender, KeyEventArgs e)
+            {
+                int page = Math.Max(60, pnl.ClientSize.Height - 60);
+                switch (e.KeyCode)
+                {
+                    case Keys.Down: pnl.ScrollByPixels(40); e.Handled = true; break;
+                    case Keys.Up: pnl.ScrollByPixels(-40); e.Handled = true; break;
+                    case Keys.PageDown: pnl.ScrollByPixels(page); e.Handled = true; break;
+                    case Keys.PageUp: pnl.ScrollByPixels(-page); e.Handled = true; break;
+                    case Keys.Home: pnl.ScrollByPixels(-int.MaxValue / 2); e.Handled = true; break;
+                    case Keys.End: pnl.ScrollByPixels(int.MaxValue / 2); e.Handled = true; break;
+                }
+            };
+            _helpPanel = pnl;
             Theme.ApplyNativeChrome(this);
             Theme.ApplyNativeParts(this);
         }

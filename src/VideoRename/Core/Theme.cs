@@ -67,7 +67,8 @@ namespace VideoRename
         // 还是系统色（用户截图里帮助窗标题栏深棕、滚动条轨道纯白）。
         // 标题栏走 DWM：沉浸式深色 + 指定标题栏/文字/边框颜色（Win11 支持
         // 指定色，Win10 只认沉浸式深色，老系统失败静默忽略）。
-        // 滚动条走 uxtheme 的 DarkMode_Explorer 主题名（Win10 1809+）。
+        // 滚动条已按用户要求整体隐藏（轨道滑块都不显示），只剩滑轨/数字框
+        // 走 uxtheme 的 DarkMode_Explorer 主题名（Win10 1809+）。
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
@@ -120,7 +121,7 @@ namespace VideoRename
             else form.HandleCreated += delegate { Apply(); };
         }
 
-        /// <summary>给带原生滚动条的控件（面板/列表/滑轨/数字框）套深色滚动条。</summary>
+        /// <summary>给原生滑轨/数字框套深色主题名（滚动条已整体隐藏，不在此列）。</summary>
         public static void ApplyScrollBarTheme(Control control)
         {
             if (control == null) return;
@@ -135,7 +136,7 @@ namespace VideoRename
 
         /// <summary>
         /// 递归给控件树补原生部件主题：Flat 按钮的悬停/按下/禁用色
-        /// （默认悬停是浅灰，夜间模式下刺眼）、滚动条深色化。
+        /// （默认悬停是浅灰，夜间模式下刺眼）、滑轨/数字框深色化。
         /// 只补这些原生状态色，不动各控件已设的 BackColor/ForeColor。
         /// </summary>
         public static void ApplyNativeParts(Control root)
@@ -148,8 +149,7 @@ namespace VideoRename
                 b.FlatAppearance.MouseDownBackColor = accent ? Color.FromArgb(0, 100, 190) : Border;
                 b.FlatAppearance.BorderColor = accent ? Accent : Border;
             }
-            if (root is ScrollableControl || root is ListBox || root is ListView ||
-                root is TrackBar || root is NumericUpDown)
+            if (root is TrackBar || root is NumericUpDown)
             {
                 ApplyScrollBarTheme(root);
             }
