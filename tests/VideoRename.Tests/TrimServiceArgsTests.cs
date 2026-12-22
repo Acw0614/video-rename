@@ -70,5 +70,105 @@ Assert.Equal(path, escaped.Replace("'\\''", "'"));
 Assert.DoesNotContain("'", escaped.Replace("'\\''", string.Empty));
 }
 }
+
+// ---- 参数不一致时的重编码拼接命令 ----
+
+private static MergeProbe.Report ReencodeReport(params MergeProbe.InputSpec[] specs)
+{
+var report = new MergeProbe.Report();
+foreach (MergeProbe.InputSpec spec in specs)
+report.Inputs.Add(spec);
+report.Probed = true;
+report.SameParameters = false;
+return report;
+}
+
+private static MergeProbe.InputSpec ReencodeSpec(string path, int videoIndex, int audioIndex, double duration = 10.0)
+{
+var spec = new MergeProbe.InputSpec
+{
+Path = path,
+VideoCodec = "h264",
+VideoStreamIndex = videoIndex,
+Width = 720,
+Height = 1280,
+FrameRate = "30/1",
+Duration = duration,
+};
+if (audioIndex >= 0)
+{
+spec.AudioCodec = "aac";
+spec.AudioProfile = "LC";
+spec.AudioStreamIndex = audioIndex;
+spec.SampleRate = 44100;
+spec.Channels = 2;
+}
+return spec;
+}
+
+[Fact]
+public void BuildReencodeMergeArgs_UsesConcatFilterAndUniformOutput()
+{
+MergeProbe.Report report = ReencodeReport(
+ReencodeSpec(@"D:\v\a.mp4", 0, 1),
+ReencodeSpec(@"D:\v\b.mp4", 0, 1));
+
+string args = TrimService.BuildReencodeMergeArgs(report, @"D:\out\merged.mp4");
+
+Assert.Contains("concat=n=2:v=1:a=1", args);
+Assert.Contains("-c:v libx264", args);
+Assert.Contains("-c:a aac", args);
+Assert.Contains("-ar 44100", args);
+Assert.Contains("scale=720:1280", args);
+Assert.EndsWith("\"D:\\out\\merged.mp4\"", args);
+// 重编码路径不能带流复制旗标。
+Assert.DoesNotContain("-c copy", args);
+}
+
+[Fact]
+public void BuildReencodeMergeArgs_SelectsMainStreamByAbsoluteIndex()
+{
+// 带封面流的文件：[0:v:0] 会选到封面流，必须用绝对索引 [0:1]。
+MergeProbe.Report report = ReencodeReport(
+ReencodeSpec(@"D:\v\a.mp4", 1, 2),
+ReencodeSpec(@"D:\v\b.mp4", 1, 2));
+
+string args = TrimService.BuildReencodeMergeArgs(report, @"D:\out\merged.mp4");
+
+Assert.Contains("[0:1]", args);
+Assert.Contains("[1:1]", args);
+Assert.DoesNotContain("[0:v:0]", args);
+}
+
+[Fact]
+public void BuildReencodeMergeArgs_FillsSilentAudioForVideoWithoutAudio()
+{
+MergeProbe.Report report = ReencodeReport(
+ReencodeSpec(@"D:\v\silent.mp4", 0, -1, duration: 3.5),
+ReencodeSpec(@"D:\v\a.mp4", 0, 1));
+
+string args = TrimService.BuildReencodeMergeArgs(report, @"D:\out\merged.mp4");
+
+// 没有音轨的输入要补 anullsrc 静音，否则 concat filter 音视频条数对不上。
+Assert.Contains("anullsrc=r=44100:cl=stereo", args);
+Assert.Contains("-t 3.500", args);
+Assert.Contains("concat=n=2:v=1:a=1", args);
+}
+
+[Fact]
+public void BuildReencodeMergeArgs_UsesFirstInputAsReference()
+{
+MergeProbe.Report report = ReencodeReport(
+ReencodeSpec(@"D:\v\a.mp4", 0, 1),
+ReencodeSpec(@"D:\v\b.mp4", 0, 1));
+report.Inputs[0].Width = 1080;
+report.Inputs[0].Height = 1920;
+report.Inputs[0].FrameRate = "60/1";
+
+string args = TrimService.BuildReencodeMergeArgs(report, @"D:\out\merged.mp4");
+
+Assert.Contains("scale=1080:1920", args);
+Assert.Contains("fps=60", args);
+}
 }
 }

@@ -588,12 +588,17 @@ namespace VideoRename
                     UiThread.InvokeAsync(this, delegate
                     {
                         SetRunButtonState(running: false);
+                        // 参数不一致走了重编码：说清楚「合并完成但重新编码过」，
+                        // 别让用户以为还是无损拼接。
+                        string note = r.ReEncoded && !string.IsNullOrEmpty(r.Note)
+                            ? "（" + r.Note + "，已重新编码）"
+                            : string.Empty;
                         if (string.IsNullOrEmpty(coverImagePath))
-                            SetStatus("合并完成：" + Path.GetFileName(outPath), Theme.Ok);
+                            SetStatus("合并完成：" + Path.GetFileName(outPath) + note, Theme.Ok);
                         else if (coverOk)
-                            SetStatus("合并完成：" + Path.GetFileName(outPath) + "（封面已嵌入）", Theme.Ok);
+                            SetStatus("合并完成：" + Path.GetFileName(outPath) + note + "（封面已嵌入）", Theme.Ok);
                         else
-                            SetStatus("合并完成：" + Path.GetFileName(outPath) +
+                            SetStatus("合并完成：" + Path.GetFileName(outPath) + note +
                                 "，但封面嵌入失败" +
                                 (string.IsNullOrEmpty(coverError) ? "" : "：" + coverError),
                                 Theme.Gold);

@@ -15,8 +15,8 @@ namespace VideoRename
     ///     输入端 -ss 之下 -to 从 seek 后的流起点算起，会切出远长于请求的结果；
     ///   - 起止按请求原样传给 ffmpeg，-c copy 的 seek 自行落到关键帧。
     ///
-    /// 多段与多视频的合并走 ffmpeg concat 解复用器 + -c copy：同源文件参数一致，
-    /// 流复制即无损；不同参数的输入会由 ffmpeg 报错，如实回报给用户。
+    /// 多段与多视频的合并：先探测各输入参数，一致就走 concat 解复用器 + -c copy
+    /// （流复制即无损）；不一致就退回 concat filter 重编码（能出正确结果，只是慢）。
     /// 临时文件全部落在「视频所在目录」（同盘，避免跨盘退化成整文件复制），
     /// 操作结束（含失败）一律清理。
     /// </summary>
@@ -26,6 +26,10 @@ namespace VideoRename
         {
             public bool Success;
             public string Error;
+            /// <summary>本次合并因参数不一致走了重编码（不是无损流复制）。</summary>
+            public bool ReEncoded;
+            /// <summary>参数差异的短描述（写状态栏用），如「分辨率/帧率不一致」。</summary>
+            public string Note = string.Empty;
         }
 
         // 流复制远快于重编码，超时给足但不必像封面写入那么长。
@@ -182,8 +186,18 @@ namespace VideoRename
             }
         }
 
-        /// <summary>多视频整段拼接：concat 解复用器 + -c copy，输出到 outputPath。
-        /// 各输入参数不一致时 ffmpeg 会报错，如实回报。</summary>
+        /// <summary>
+        /// 多视频整段拼接。两条路：
+        ///   1. 参数一致 → concat 解复用器 + -c copy（无损、快）；
+        ///   2. 参数不一致（分辨率/帧率/编码/音轨格式不同）→ concat filter 重编码，
+        ///      统一到第一个视频的分辨率与帧率后再拼（慢，但结果正确）。
+        ///
+        /// 为什么要探测：流复制只是把码流首尾相接，不重算时间戳。各段帧长不同
+        /// （1/30s vs 1/60s）时时间戳刻度对不上，写 mp4 trailer 时索引失败，ffmpeg 报
+        /// 「Error writing trailer: Invalid data found when processing input」——
+        /// 看着像"文件损坏"，实际是参数不一致。
+        /// 探测不出来（没有 ffprobe / 文件读不了）时先试流复制，失败再如实回报 ffmpeg 原话。
+        /// </summary>
         public static TrimResult MergeVideos(List<string> videos, string outputPath, string ffmpegOverride = null)
         {
             var result = new TrimResult();
@@ -208,17 +222,31 @@ namespace VideoRename
                 return result;
             }
 
+            // 参数探测（决定走无损还是重编码）。探测不了就按老路走流复制。
+            MergeProbe.Report probe = MergeProbe.Probe(videos, Media.FindTool("ffprobe.exe"));
+            bool reencode = probe.Probed && !probe.SameParameters;
+
             string outDir = Path.GetDirectoryName(outputPath);
             string listPath = Path.Combine(outDir ?? ".", "vc_merge_" + Guid.NewGuid().ToString("N") + ".txt");
             try
             {
-                var sb = new StringBuilder();
-                foreach (string v in videos)
-                    sb.Append("file '").Append(EscapeConcatPath(v)).AppendLine("'");
-                File.WriteAllText(listPath, sb.ToString());
-
-                string ext = Path.GetExtension(outputPath).ToLowerInvariant();
-                string args = BuildConcatArgs(listPath, ext, outputPath);
+                string args;
+                if (reencode)
+                {
+                    args = BuildReencodeMergeArgs(probe, outputPath);
+                    result.ReEncoded = true;
+                    result.Note = probe.Summary;
+                    Logger.Info($"无损剪辑：拼接参数不一致（{probe.Summary}），改走重编码拼接");
+                    Logger.Info($"无损剪辑：拼接差异明细 {probe.Difference}");
+                }
+                else
+                {
+                    var sb = new StringBuilder();
+                    foreach (string v in videos)
+                        sb.Append("file '").Append(EscapeConcatPath(v)).AppendLine("'");
+                    File.WriteAllText(listPath, sb.ToString());
+                    args = BuildConcatArgs(listPath, Path.GetExtension(outputPath).ToLowerInvariant(), outputPath);
+                }
 
                 MediaProcessResult run = MediaProcessRunner.Run(
                     ffmpeg, args, MergeTimeout,
@@ -227,26 +255,22 @@ namespace VideoRename
                 if (run.TimedOut)
                 {
                     result.Error = "拼接超时";
+                    TryDelete(outputPath);
                     return result;
                 }
                 if (run.Canceled)
                 {
                     result.Error = "拼接已取消";
+                    TryDelete(outputPath);
                     return result;
                 }
                 if (run.ExitCode != 0)
                 {
-                    // Invalid data / moov 缺失 = 某个输入根本解析不了（文件损坏、
-                    // 下载不完整或扩展名与实际格式不符），与编码参数不一致无关：
-                    // 实测分辨率/编码/带封面不一致时 concat 流复制并不报这个错。
-                    // 提示要指到真因，别让用户去怀疑选中范围。
+                    // 半成品不留：失败的合并会留下一个坏文件（音轨乱码/索引错误），
+                    // 用户看到「文件已生成」却打不开，比直接失败更难查。
+                    TryDelete(outputPath);
                     string stderr = run.StandardError ?? string.Empty;
-                    result.Error = string.IsNullOrWhiteSpace(stderr)
-                        ? "拼接失败（各视频编码参数可能不一致）"
-                        : (stderr.IndexOf("Invalid data", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                           stderr.IndexOf("moov atom not found", StringComparison.OrdinalIgnoreCase) >= 0)
-                            ? "拼接失败：有输入文件损坏或不是有效视频，请逐个播放检查"
-                            : "拼接失败: " + ErrorMessages.Friendly(stderr);
+                    result.Error = BuildMergeErrorMessage(stderr, reencode, probe);
                     return result;
                 }
                 if (!File.Exists(outputPath))
@@ -260,6 +284,7 @@ namespace VideoRename
             }
             catch (Exception ex)
             {
+                TryDelete(outputPath);
                 result.Error = "异常: " + ex.Message;
                 return result;
             }
@@ -267,6 +292,110 @@ namespace VideoRename
             {
                 TryDelete(listPath);
             }
+        }
+
+        /// <summary>拼接失败的文案：先说清真因（参数不一致），别让用户去怀疑文件损坏。</summary>
+        private static string BuildMergeErrorMessage(string stderr, bool reencode, MergeProbe.Report probe)
+        {
+            if (string.IsNullOrWhiteSpace(stderr))
+                return reencode
+                    ? "拼接失败：重编码时出错"
+                    : "拼接失败（各视频编码参数可能不一致）";
+
+            // 「moov atom not found」= 输入根本解析不了（文件损坏、下载不完整、
+            // 扩展名与实际格式不符），这个才是真的文件问题。
+            if (stderr.IndexOf("moov atom not found", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "拼接失败：有输入文件损坏或不是有效视频，请逐个播放检查";
+
+            // 「Invalid data found when processing input」在拼接场景里是「时间戳刻度对不上」
+            // （各段帧长不同），不是文件损坏——不能按通用映射说成「格式无法识别」。
+            bool invalidData = stderr.IndexOf("Invalid data", StringComparison.OrdinalIgnoreCase) >= 0;
+
+            if (probe.Probed && !probe.SameParameters)
+                return "拼接失败：" + probe.Summary + "，无法拼成一条" +
+                    (invalidData ? "（各段帧长不同，时间戳对不齐）" : "");
+
+            if (invalidData)
+                return "拼接失败：各视频的编码参数不一致，无法无损拼成一条" +
+                    "（分辨率/帧率/音轨格式不同就会这样）";
+
+            return "拼接失败: " + ErrorMessages.Friendly(stderr);
+        }
+
+        /// <summary>
+        /// 参数不一致时的重编码拼接命令：concat filter 把各路统一到第一个视频的
+        /// 分辨率与帧率后再拼。音轨用 aformat 统一成 44100Hz 立体声；
+        /// 没有音轨的输入用 anullsrc 补一段等长静音（否则 concat filter 音视频条数对不上）。
+        /// 视频流用绝对索引 [i:index] 取主流——[i:v:0] 在带封面流的文件上会选到封面。
+        /// </summary>
+        internal static string BuildReencodeMergeArgs(MergeProbe.Report probe, string outputPath)
+        {
+            var args = new StringBuilder();
+            args.Append("-hide_banner -loglevel error -y");
+
+            var inputs = probe.Inputs;
+            var lavfiInputs = new List<string>();
+            for (int i = 0; i < inputs.Count; i++)
+            {
+                args.Append(" -i \"").Append(inputs[i].Path).Append('"');
+            }
+            // 没有音轨的输入要补静音源，lavfi 输入排在所有文件输入之后。
+            int lavfiBase = inputs.Count;
+            foreach (MergeProbe.InputSpec spec in inputs)
+            {
+                if (spec.HasAudio) continue;
+                lavfiInputs.Add(spec.Path);
+                args.Append(" -f lavfi -t ")
+                    .Append(spec.Duration.ToString("F3", CultureInfo.InvariantCulture))
+                    .Append(" -i anullsrc=r=44100:cl=stereo");
+            }
+
+            MergeProbe.InputSpec reference = probe.Reference;
+            int width = reference != null && reference.Width > 0 ? reference.Width : 1280;
+            int height = reference != null && reference.Height > 0 ? reference.Height : 720;
+            double fps = reference != null ? MergeProbe.ParseRational(reference.FrameRate) : 0;
+            if (fps <= 0) fps = 30;
+
+            var filters = new List<string>();
+            var concatParts = new List<string>();
+            int lavfiCursor = lavfiBase;
+            for (int i = 0; i < inputs.Count; i++)
+            {
+                MergeProbe.InputSpec spec = inputs[i];
+                filters.Add(string.Format(
+                    CultureInfo.InvariantCulture,
+                    "[{0}:{1}]scale={2}:{3}:force_original_aspect_ratio=decrease,pad={2}:{3}:(ow-iw)/2:(oh-ih)/2,fps={4},format=yuv420p[v{5}]",
+                    i, spec.VideoStreamIndex, width, height, fps, i));
+                if (spec.HasAudio)
+                {
+                    filters.Add(string.Format(
+                        CultureInfo.InvariantCulture,
+                        "[{0}:{1}]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[a{2}]",
+                        i, spec.AudioStreamIndex, i));
+                    concatParts.Add(string.Format(CultureInfo.InvariantCulture, "[v{0}][a{0}]", i));
+                }
+                else
+                {
+                    filters.Add(string.Format(
+                        CultureInfo.InvariantCulture,
+                        "[{0}:0]aformat=sample_fmts=fltp:channel_layouts=stereo[as{1}]",
+                        lavfiCursor, i));
+                    lavfiCursor++;
+                    concatParts.Add(string.Format(CultureInfo.InvariantCulture, "[v{0}][as{0}]", i));
+                }
+            }
+            filters.Add(string.Format(
+                CultureInfo.InvariantCulture,
+                "{0}concat=n={1}:v=1:a=1[v][a]",
+                string.Concat(concatParts),
+                inputs.Count));
+
+            args.Append(" -filter_complex \"").Append(string.Join(";", filters)).Append('"');
+            args.Append(" -map \"[v]\" -map \"[a]\"");
+            args.Append(" -c:v libx264 -preset veryfast -crf 20");
+            args.Append(" -c:a aac -b:a 128k -ar 44100 -ac 2");
+            args.Append(" \"").Append(outputPath).Append('"');
+            return args.ToString();
         }
 
         /// <summary>只有 mp4/mov/m4v 输出才加 +faststart（mkv 拒绝该旗标）。三处共用。</summary>
