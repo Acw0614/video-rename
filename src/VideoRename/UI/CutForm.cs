@@ -346,6 +346,20 @@ namespace VideoRename
 
             Controls.Add(table);
 
+            // 初始区间 = 全片：终点滑块必须先放到总时长。
+            // RangeTrackBar 的 endValue 默认 0，SetStart 又钳制起点 ≤ 终点——
+            // 不初始化的话，先输起点会被钳回 0（文本框留着输入值、滑块不动，
+            // 点添加读滑尺还是 0），必须先动终点起点才有效。
+            syncing = true;
+            try
+            {
+                rangeTrack.EndValue = rangeTrack.Maximum;
+                txtStart.SetValue(0);
+                txtEnd.SetValue(totalSeconds);
+            }
+            finally { syncing = false; }
+            rangeTrack.SetActiveHandle(RangeTrackBar.Thumb.Start);
+
             // 滑块停下 150ms 后生成该时刻的预览帧（防抖，避免拖动时连发 ffmpeg）。
             previewTimer = new System.Windows.Forms.Timer { Interval = 150 };
             previewTimer.Tick += (s, e) => { previewTimer.Stop(); if (!previewClosing) RequestPreviewGeneration(dragQuality: false); };
