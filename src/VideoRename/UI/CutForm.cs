@@ -253,6 +253,11 @@ namespace VideoRename
                 try { rangeTrack.EndValue = (int)Math.Round(txtEnd.GetValue() * 1000.0); }
                 finally { syncing = false; }
             };
+            // 输完时间按回车 = 点「添加」：不用再挪鼠标去点按钮。
+            txtStart.ValueConfirmed += delegate { AddSegment(); };
+            txtEnd.ValueConfirmed += delegate { AddSegment(); };
+            // 焦点在滑尺/段列表时回车同样添加（按钮焦点时回车走按钮自身点击，不重复）。
+            rangeTrack.KeyDown += EnterToAdd;
             timeRow.Controls.Add(lblStart, 0, 0);
             timeRow.Controls.Add(txtStart, 1, 0);
             timeRow.Controls.Add(lblEnd, 2, 0);
@@ -286,6 +291,7 @@ namespace VideoRename
                 BorderStyle = BorderStyle.FixedSingle
             };
             ScrollBarHider.Attach(segList); // 滚动条整体隐藏，靠滚轮/键盘
+            segList.KeyDown += EnterToAdd;
             segArea.Controls.Add(segList, 0, 0);
             // 段列表纵跨全部 4 行（含垫片行），占满整个左侧高度；按钮只占上面 3 行。
             segArea.SetRowSpan(segList, 4);
@@ -390,6 +396,15 @@ namespace VideoRename
             if (rangeTrack == null) return 0;
             int ms = rangeTrack.ActiveHandle == RangeTrackBar.Thumb.End ? rangeTrack.EndValue : rangeTrack.StartValue;
             return Math.Max(0, Math.Min(ms, rangeTrack.Maximum));
+        }
+
+        // 回车 = 添加当前区间（时间框走 ValueConfirmed，滑尺/段列表走这里）。
+        private void EnterToAdd(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode != Keys.Enter) return;
+            e.Handled = true;
+            e.SuppressKeyPress = true;
+            AddSegment();
         }
 
         private void AddSegment()
