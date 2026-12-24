@@ -156,6 +156,47 @@ namespace VideoRename
             }
         }
 
+        /// <summary>
+        /// 把源视频的封面复制到产物视频（剪辑/合并后用）。
+        /// 流复制剪切与 concat 都不带封面：ffmpeg 默认流选择丢弃 attached_pic /
+        /// MKV 附件，concat 解复用器同样丢——不补这一步，先选帧设好的封面
+        /// 剪完就没了。做法：探到封面流索引后原样抽出图片，再走 SetCover 嵌回产物。
+        /// 返回 1=已复制，0=源视频没封面（无需处理），-1=有封面但复制失败。
+        /// </summary>
+        public static int CopyCoverTo(string sourceVideo, string destVideo)
+        {
+            string ffprobe = FindTool("ffprobe.exe");
+            string ffmpeg = FindTool("ffmpeg.exe");
+            if (ffprobe == null || ffmpeg == null) return -1;
+            int coverIndex = MediaMetadata.FindCoverStreamIndex(ffprobe, sourceVideo);
+            if (coverIndex < 0) return 0;
+            string tmpImage = Path.Combine(Path.GetTempPath(), $"vc_cover_{Guid.NewGuid():N}.png");
+            try
+            {
+                string args = string.Format(
+                    "-hide_banner -loglevel error -y -i \"{0}\" -map 0:{1} -c copy \"{2}\"",
+                    sourceVideo, coverIndex, tmpImage);
+                MediaProcessResult result = MediaProcessRunner.Run(
+                    ffmpeg, args, TimeSpan.FromMinutes(5),
+                    captureStandardOutput: false, captureStandardError: true);
+                if (result.ExitCode != 0 || !File.Exists(tmpImage) || new FileInfo(tmpImage).Length == 0)
+                {
+                    LastError = "封面抽取失败";
+                    return -1;
+                }
+                return SetCover(destVideo, tmpImage) ? 1 : -1;
+            }
+            catch (Exception ex)
+            {
+                LastError = "异常: " + ex.Message;
+                return -1;
+            }
+            finally
+            {
+                TryDeleteFile(tmpImage);
+            }
+        }
+
         // Cover art is stored as a Matroska attachment, so the MIME type declared in
         // the metadata must describe the bytes that are actually attached. Detect the
         // format from the file content first (the file name cannot be trusted: the

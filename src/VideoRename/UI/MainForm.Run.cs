@@ -474,10 +474,15 @@ namespace VideoRename
                         return;
                     }
                     SyncTrimBookmarks(v.path, outPath, cutForm.Segments);
+                    // 剪切/concat 不带封面：把源视频封面补回产物（选帧封面别剪没了）。
+                    int coverCopy = Media.CopyCoverTo(v.path, outPath);
                     UiThread.InvokeAsync(this, delegate
                     {
                         SetRunButtonState(running: false);
-                        SetStatus("剪辑完成：" + Path.GetFileName(outPath), Theme.Ok);
+                        if (coverCopy < 0)
+                            SetStatus("剪辑完成：" + Path.GetFileName(outPath) + "，但封面复制失败", Theme.Gold);
+                        else
+                            SetStatus("剪辑完成：" + Path.GetFileName(outPath) + (coverCopy > 0 ? "（封面已保留）" : ""), Theme.Ok);
                     });
                 }
                 catch (Exception ex)
@@ -583,6 +588,21 @@ namespace VideoRename
                         {
                             coverError = Media.LastError;
                             Logger.Warn($"合并封面嵌入失败：{coverError}");
+                        }
+                    }
+                    else if (videos.Count > 0)
+                    {
+                        // 没带图片时保留第一个视频的封面（拼接同样不带封面）。
+                        int coverCopy = Media.CopyCoverTo(videos[0], outPath);
+                        if (coverCopy < 0)
+                        {
+                            coverOk = false;
+                            coverError = Media.LastError;
+                            Logger.Warn($"合并封面复制失败：{coverError}");
+                        }
+                        else if (coverCopy > 0)
+                        {
+                            coverImagePath = videos[0]; // 复用下方「封面已嵌入」文案
                         }
                     }
                     UiThread.InvokeAsync(this, delegate
