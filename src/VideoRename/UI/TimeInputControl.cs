@@ -24,6 +24,9 @@ namespace VideoRename
 
         public event Action<double> ValueChanged;
         public event Action ValueConfirmed;
+        /// <summary>在最左段按 ← / 最右段按 → 时触发（参数 -1/+1）：
+        /// 宿主用它把焦点切到相邻的时间框，起点↔终点靠方向键连通。</summary>
+        public event Action<int> BoundaryNavigation;
 
         public TimeInputControl()
         {
@@ -124,10 +127,30 @@ namespace VideoRename
             }
         }
 
+        private int? pendingSegment;
+
+        /// <summary>把焦点切到本框并落在指定段（方向键跨框切换时用）。</summary>
+        public void FocusAtSegment(int segment)
+        {
+            pendingSegment = Math.Max(0, Math.Min(segment, SegmentStarts.Length - 1));
+            if (Focused)
+            {
+                currentSegment = pendingSegment.Value;
+                pendingSegment = null;
+                ResetTypedState(currentSegment);
+                Invalidate();
+            }
+            else
+            {
+                Focus();
+            }
+        }
+
         protected override void OnGotFocus(EventArgs e)
         {
             base.OnGotFocus(e);
-            currentSegment = 0;
+            currentSegment = pendingSegment ?? 0;
+            pendingSegment = null;
             ResetTypedState(currentSegment);
             Invalidate();
         }
@@ -162,6 +185,11 @@ namespace VideoRename
                 {
                     currentSegment = next;
                     ResetTypedState(currentSegment);
+                }
+                else
+                {
+                    // 已在最左/最右段：把方向键交给宿主切相邻时间框。
+                    BoundaryNavigation?.Invoke(e.KeyCode == Keys.Left ? -1 : 1);
                 }
 
                 e.Handled = true;

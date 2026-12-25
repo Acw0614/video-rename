@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -256,6 +256,15 @@ namespace VideoRename
             // 输完时间按回车 = 点「添加」：不用再挪鼠标去点按钮。
             txtStart.ValueConfirmed += delegate { AddSegment(); };
             txtEnd.ValueConfirmed += delegate { AddSegment(); };
+            // 起点框最右段按 → 进终点框最左段，终点框最左段按 ← 回起点框最右段。
+            txtStart.BoundaryNavigation += delegate (int dir)
+            {
+                if (dir > 0) txtEnd.FocusAtSegment(0);
+            };
+            txtEnd.BoundaryNavigation += delegate (int dir)
+            {
+                if (dir < 0) txtStart.FocusAtSegment(3);
+            };
             // 焦点在滑尺/段列表时回车同样添加（按钮焦点时回车走按钮自身点击，不重复）。
             rangeTrack.KeyDown += EnterToAdd;
             timeRow.Controls.Add(lblStart, 0, 0);
