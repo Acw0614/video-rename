@@ -362,12 +362,11 @@ namespace VideoRename
         }
 
         // 剪辑/合并输出路径：原名 + 后缀；目标已存在时返回 false，绝不覆盖。
-        private static bool TryBuildOutputPath(string sourcePath, string suffix, out string outPath)
+        // 产物路径：超长时 OutputPath 会截短主名（PotPlayer 读不了 >259 字符的
+        // 同名 .pbf），shortened 供状态栏说明，免得用户找不到产物。
+        private static bool TryBuildOutputPath(string sourcePath, string suffix, out string outPath, out bool shortened)
         {
-            string dir = Path.GetDirectoryName(sourcePath);
-            if (string.IsNullOrEmpty(dir)) dir = ".";
-            string ext = Path.GetExtension(sourcePath);
-            outPath = Path.Combine(dir, Path.GetFileNameWithoutExtension(sourcePath) + suffix + ext);
+            outPath = OutputPath.Build(sourcePath, suffix, out shortened);
             return !File.Exists(outPath);
         }
 
@@ -452,7 +451,7 @@ namespace VideoRename
             {
                 return;
             }
-            if (!TryBuildOutputPath(v.path, "_trimmed", out string outPath))
+            if (!TryBuildOutputPath(v.path, "_trimmed", out string outPath, out bool nameShortened))
             {
                 SetStatus("剪辑输出已存在，未覆盖：" + Path.GetFileName(outPath), Theme.Err);
                 return;
@@ -480,10 +479,11 @@ namespace VideoRename
                     UiThread.InvokeAsync(this, delegate
                     {
                         SetRunButtonState(running: false);
+                        string shortNote = nameShortened ? "（文件名过长已缩短，书签才能绑定）" : "";
                         if (coverCopy < 0)
-                            SetStatus("剪辑完成：" + Path.GetFileName(outPath) + "，但封面复制失败", Theme.Gold);
+                            SetStatus("剪辑完成：" + Path.GetFileName(outPath) + shortNote + "，但封面复制失败", Theme.Gold);
                         else
-                            SetStatus("剪辑完成：" + Path.GetFileName(outPath) + (coverCopy > 0 ? "（封面已保留）" : ""), Theme.Ok);
+                            SetStatus("剪辑完成：" + Path.GetFileName(outPath) + shortNote + (coverCopy > 0 ? "（封面已保留）" : ""), Theme.Ok);
                     });
                 }
                 catch (Exception ex)
@@ -555,7 +555,7 @@ namespace VideoRename
                 SetStatus("合并至少需要两个视频", Theme.Err);
                 return;
             }
-            if (!TryBuildOutputPath(target.path, "_merged", out string outPath))
+            if (!TryBuildOutputPath(target.path, "_merged", out string outPath, out bool nameShortened))
             {
                 SetStatus("合并输出已存在，未覆盖：" + Path.GetFileName(outPath), Theme.Err);
                 return;
@@ -614,6 +614,7 @@ namespace VideoRename
                         string note = r.ReEncoded && !string.IsNullOrEmpty(r.Note)
                             ? "（" + r.Note + "，已重新编码）"
                             : string.Empty;
+                        if (nameShortened) note += "（文件名过长已缩短，书签才能绑定）";
                         if (string.IsNullOrEmpty(coverImagePath))
                             SetStatus("合并完成：" + Path.GetFileName(outPath) + note, Theme.Ok);
                         else if (coverOk)
