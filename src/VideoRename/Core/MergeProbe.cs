@@ -163,7 +163,9 @@ namespace VideoRename
             {
                 // format=duration 必须一起要：只写 stream=... 时 ffprobe 不输出 format 段，
                 // 输入时长会取不到（无音轨输入补静音时要用这个时长）。
-                string entries = "stream=index,codec_type,codec_name,profile,width,height,r_frame_rate,sample_rate,channels,disposition.attached_pic:format=duration";
+                // attached_pic 用 stream_disposition= 单独列，写进 stream= 里
+                // ffprobe 不输出（见 MediaMetadata.Probe 的注释）。
+                string entries = "stream=index,codec_type,codec_name,profile,width,height,r_frame_rate,sample_rate,channels:stream_disposition=attached_pic:format=duration";
                 string args = string.Format("-v quiet -show_entries {0} -of json \"{1}\"", entries, video);
                 var result = MediaProcessRunner.Run(ffprobe, args, TimeSpan.FromSeconds(10));
                 if (result.TimedOut || result.Canceled || result.ExitCode != 0) return null;

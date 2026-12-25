@@ -44,6 +44,39 @@ namespace VideoRename.Tests
             Assert.Null(Bookmark.ShiftForTrim(new Bookmark.Entry(timeMs, "x"), TwoSegments()));
         }
 
+        // 2026-12-25：段起点吸附到关键帧后，书签按实际切点平移。
+        // 请求段 [1810,1900] 实际切 [1805.023,1900]（GOP 5 秒回退），
+        // 源 1820.023 的书签应落在产物 15.000 秒，而不是按请求算的 10.023。
+        [Fact]
+        public void ShiftForTrim_SnappedSegment_MapsFromActualCutPoint()
+        {
+            var segments = new List<Segment> { new Segment(1805.023, 1900) };
+
+            Bookmark.Entry shifted = Bookmark.ShiftForTrim(new Bookmark.Entry(1820023, "x"), segments);
+
+            Assert.NotNull(shifted);
+            Assert.Equal(15000, shifted.TimeMs);
+            // 预滚区（吸附起点到请求起点之间）的书签实际进了产物，要保留。
+            Assert.Equal(2977, Bookmark.ShiftForTrim(new Bookmark.Entry(1808000, "x"), segments).TimeMs);
+            // 吸附起点之前的仍删除。
+            Assert.Null(Bookmark.ShiftForTrim(new Bookmark.Entry(1805000, "x"), segments));
+        }
+
+        // 多段累计用各段实际时长（concat 按临时段文件时长偏移），
+        // 不是源时长：第一段源长 100 秒、实际占 105.096 秒，
+        // 第二段起点的书签应落在 105.096 秒处。
+        [Fact]
+        public void ShiftForTrim_MultiSegment_CumulativeUsesOutputDuration()
+        {
+            var first = new Segment(1805.023, 1905.023) { OutputDuration = 105.096 };
+            var segments = new List<Segment> { first, new Segment(1995.023, 2095.023) };
+
+            Bookmark.Entry shifted = Bookmark.ShiftForTrim(new Bookmark.Entry(1995023, "x"), segments);
+
+            Assert.NotNull(shifted);
+            Assert.Equal(105096, shifted.TimeMs);
+        }
+
         [Fact]
         public void ShiftForTrim_NoSegmentsOrEntry_ReturnsNull()
         {

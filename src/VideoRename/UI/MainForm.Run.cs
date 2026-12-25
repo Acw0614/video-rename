@@ -473,7 +473,8 @@ namespace VideoRename
                         });
                         return;
                     }
-                    SyncTrimBookmarks(v.path, outPath, cutForm.Segments);
+                    // 书签按实际切点平移（起点已吸附关键帧），不用请求段。
+                    SyncTrimBookmarks(v.path, outPath, r.ActualSegments ?? cutForm.Segments);
                     // 剪切/concat 不带封面：把源视频封面补回产物（选帧封面别剪没了）。
                     int coverCopy = Media.CopyCoverTo(v.path, outPath);
                     UiThread.InvokeAsync(this, delegate

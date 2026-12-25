@@ -7,6 +7,31 @@ namespace VideoRename.Tests
 {
     public class MediaTests
     {
+        // 2026-12-25 回归：entries 写成 disposition.attached_pic 时 ffprobe
+        // 不输出 disposition，封面流永远探不到、剪辑保封面从未执行。
+        // 假 JSON 抓不住这个，必须断言探测参数本身的写法。
+        [Fact]
+        public void ProbeArgs_AttachedPic_UsesStreamDispositionSyntax()
+        {
+            using (var tools = new TestTools())
+            {
+                string video = tools.WriteVideo("with_cover.mp4", tools.StreamJson(
+                    StreamSpec.Video(0, "h264", 640, 480),
+                    StreamSpec.Audio(1, "aac"),
+                    StreamSpec.Video(2, "mjpeg", 320, 240, attachedPic: true)));
+
+                Assert.Equal(2, MediaMetadata.FindCoverStreamIndex(tools.Ffprobe, video));
+                MediaMetadata.ReadNameMetadata(tools.Ffprobe, video);
+                MergeProbe.Probe(new System.Collections.Generic.List<string> { video }, tools.Ffprobe);
+
+                Assert.Equal(3, tools.ProbeArguments.Count);
+                foreach (string args in tools.ProbeArguments)
+                {
+                    Assert.Contains("stream_disposition=attached_pic", args);
+                    Assert.DoesNotContain("disposition.attached_pic", args);
+                }
+            }
+        }
 
         [Fact]
         public void GetStreamMappingArgs_NoCover_AddsCoverAsStreamZero()

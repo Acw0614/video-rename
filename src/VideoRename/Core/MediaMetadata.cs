@@ -65,9 +65,13 @@ namespace VideoRename
         {
             try
             {
+                // attached_pic 必须用 stream_disposition= 单独列：写成
+                // stream=...,disposition.attached_pic 时 ffprobe 根本不输出
+                // disposition 字段（2026-12-25 实测），attachedPic 恒为 0，
+                // 封面流永远探不到、剪辑保封面从未执行过。
                 string entries = includeNameMetadata
-                    ? "stream=index,codec_type,codec_name,width,height,nb_frames,avg_frame_rate,r_frame_rate,disposition.attached_pic:format=duration"
-                    : "stream=index,codec_type,codec_name,width,height,disposition.attached_pic";
+                    ? "stream=index,codec_type,codec_name,width,height,nb_frames,avg_frame_rate,r_frame_rate:stream_disposition=attached_pic:format=duration"
+                    : "stream=index,codec_type,codec_name,width,height:stream_disposition=attached_pic";
                 string args = string.Format("-v quiet -show_entries {0} -of json \"{1}\"", entries, video);
                 var result = MediaProcessRunner.Run(ffprobe, args, TimeSpan.FromSeconds(5));
                 if (result.TimedOut || result.Canceled) return null;

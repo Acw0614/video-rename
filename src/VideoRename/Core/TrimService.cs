@@ -13,7 +13,10 @@ namespace VideoRename
     /// 切段命令沿用实测验证过的无损剪切脚本（trim.ps1）的规则：
     ///   - -ss 传精确时间戳（F6），-t 传时长 —— 绝不用 -to：
     ///     输入端 -ss 之下 -to 从 seek 后的流起点算起，会切出远长于请求的结果；
-    ///   - 起止按请求原样传给 ffmpeg，-c copy 的 seek 自行落到关键帧。
+    ///   - 段起点先吸附到其之前最近的关键帧再传给 ffmpeg：-c copy 只能从
+    ///     关键帧切，请求起点在 GOP 中间时 ffmpeg 本来就会回退到关键帧、
+    ///     产物多带一段段头；吸附只是把账算到实际切点上，产物逐字节不变，
+    ///     但书签平移与多段累计从此与画面对齐（2026-12-25 书签慢 5 秒的根因）。
     ///
     /// 多段与多视频的合并：先探测各输入参数，一致就走 concat 解复用器 + -c copy
     /// （流复制即无损）；不一致就退回 concat filter 重编码（能出正确结果，只是慢）。
@@ -30,6 +33,11 @@ namespace VideoRename
             public bool ReEncoded;
             /// <summary>参数差异的短描述（写状态栏用），如「分辨率/帧率不一致」。</summary>
             public string Note = string.Empty;
+            /// <summary>
+            /// 实际切出的段（起点已吸附到关键帧，多段时带各段实际时长）。
+            /// 书签平移必须用这个，不能用用户请求的段——两者差最多一个 GOP。
+            /// </summary>
+            public List<Segment> ActualSegments;
         }
 
         // 流复制远快于重编码，超时给足但不必像封面写入那么长。
@@ -68,7 +76,7 @@ namespace VideoRename
         /// 多段并行切（各段是独立的 ffmpeg 流复制，写不同的临时文件，互不干扰）。
         /// 这里再做一次规范化作为防御。成功后调用方（MainForm）接着做书签跟随（见 SyncTrimBookmarks）。
         /// </summary>
-        public static TrimResult CutAndConcat(string video, List<Segment> segments, string outputPath, string ffmpegOverride = null)
+        public static TrimResult CutAndConcat(string video, List<Segment> segments, string outputPath, string ffmpegOverride = null, string ffprobeOverride = null)
         {
             var result = new TrimResult();
             if (string.IsNullOrWhiteSpace(video) || !File.Exists(video))
@@ -89,6 +97,13 @@ namespace VideoRename
                 result.Error = "找不到 ffmpeg.exe";
                 return result;
             }
+
+            // 段起点吸附到关键帧（探不到 ffprobe / 关键帧时原样切，退回旧行为：
+            // 产物不变，只是书签基准仍按请求起点）。吸附后的段随结果带回给书签平移。
+            string ffprobe = ffprobeOverride ?? Media.FindTool("ffprobe.exe");
+            if (ffprobe != null)
+                SnapSegmentStarts(ffprobe, video, normalized);
+            result.ActualSegments = normalized;
 
             string videoDir = Path.GetDirectoryName(video);
             string ext = Path.GetExtension(video).ToLowerInvariant();
@@ -131,6 +146,18 @@ namespace VideoRename
                 {
                     result.Success = true;
                     return result;
+                }
+
+                // 各临时段的实际时长记回段上：concat 按文件时长偏移下一段，
+                // 书签累计要用这个数，源时长会差一个容器偏移（每段约 0.1 秒）。
+                if (ffprobe != null)
+                {
+                    for (int i = 0; i < tmpFiles.Length; i++)
+                    {
+                        double? actual = MediaMetadata.ReadDurationSeconds(ffprobe, tmpFiles[i]);
+                        if (actual.HasValue && actual.Value > 0)
+                            normalized[i].OutputDuration = actual.Value;
+                    }
                 }
 
                 // 2. concat 合并。list 文件与临时文件同目录，条目用相对文件名，
@@ -421,14 +448,84 @@ namespace VideoRename
         }
 
         /// <summary>
+        /// 把每段起点吸附到其之前最近的关键帧。探不到的段保持原起点
+        /// （ffmpeg 仍会自行回退，产物不变，只是该段书签基准退回请求起点）。
+        /// </summary>
+        private static void SnapSegmentStarts(string ffprobe, string video, List<Segment> segments)
+        {
+            foreach (Segment seg in segments)
+            {
+                double? keyframe = FindPreviousKeyframe(ffprobe, video, seg.Start);
+                if (keyframe.HasValue && keyframe.Value < seg.Start)
+                {
+                    Logger.Info($"无损剪辑：段起点吸附 {seg.Start:F6}s -> 关键帧 {keyframe.Value:F6}s");
+                    seg.Start = keyframe.Value;
+                }
+            }
+        }
+
+        /// <summary>
+        /// 查 start 之前（含）最近的关键帧时刻，查不到返回 null。
+        /// 只扫起点前 30 秒窗口的包（demux 不解码，很快）；read_intervals 的
+        /// seek 会落到窗口起点之前的关键帧并从那里输出，所以 GOP 超过
+        /// 30 秒时那个落点关键帧也在输出里，照样找得到。
+        /// V:0 是「第一条非附件视频流」，带封面的文件不会探到封面流上。
+        /// </summary>
+        internal static double? FindPreviousKeyframe(string ffprobe, string video, double start)
+        {
+            try
+            {
+                double windowStart = Math.Max(0, start - 30);
+                string args = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "-v quiet -select_streams V:0 -show_entries packet=pts_time,flags -of csv=p=0 -read_intervals \"{0:F6}%{1:F6}\" \"{2}\"",
+                    windowStart, start + 1, video);
+                MediaProcessResult result = MediaProcessRunner.Run(
+                    ffprobe, args, TimeSpan.FromSeconds(30),
+                    captureStandardOutput: true, captureStandardError: false);
+                if (result.TimedOut || result.Canceled || result.ExitCode != 0) return null;
+                return ParsePreviousKeyframe(result.StandardOutput, start);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"关键帧探测失败：{Path.GetFileName(video)}: {ex.Message}");
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// 从 ffprobe packet csv（每行 pts_time,flags）里挑 start 之前最近的
+        /// 关键帧（flags 含 K）。纯函数，单独拆出来是为了能测。
+        /// 容差 1ms：起点正好压在关键帧上时，pts_time 的微秒舍入不该把它排除。
+        /// </summary>
+        internal static double? ParsePreviousKeyframe(string csvOutput, double start)
+        {
+            if (string.IsNullOrEmpty(csvOutput)) return null;
+            double? best = null;
+            foreach (string line in csvOutput.Split('\n'))
+            {
+                string[] parts = line.Trim().Split(',');
+                if (parts.Length < 2 || parts[1].IndexOf('K') < 0) continue;
+                if (!double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double pts))
+                    continue;
+                if (pts <= start + 0.001 && (!best.HasValue || pts > best.Value))
+                    best = pts;
+            }
+            return best;
+        }
+
+        /// <summary>
         /// 单段流复制切出。-ss 用精确时间戳（F6），-t 用时长，不用 -to。
         /// mp4/mov/m4v 输出加 +faststart（mkv 拒绝该旗标）。
+        /// -ss 传吸附起点 +1µs、-t 相应减 1µs：pts_time 微秒舍入可能比
+        /// 关键帧实际时刻低一丁点，seek 目标低于关键帧就会再回退一个 GOP；
+        /// +1µs 保证落到目标关键帧，产物与不加时逐字节一致（实测）。
         /// </summary>
         private static bool CutSegmentToFile(string ffmpeg, string video, Segment seg, string tmpPath, string ext, out string error)
         {
             error = string.Empty;
-            string start = seg.Start.ToString("F6", CultureInfo.InvariantCulture);
-            string len = seg.Duration.ToString("F6", CultureInfo.InvariantCulture);
+            string start = (seg.Start + 0.000001).ToString("F6", CultureInfo.InvariantCulture);
+            string len = Math.Max(seg.Duration - 0.000001, 0.000001).ToString("F6", CultureInfo.InvariantCulture);
             string args = string.Format(
                 "-hide_banner -loglevel error -ss {0} -i \"{1}\" -t {2} -c copy -avoid_negative_ts make_zero",
                 start, video, len);

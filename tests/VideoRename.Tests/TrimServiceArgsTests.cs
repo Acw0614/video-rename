@@ -199,5 +199,22 @@ Assert.DoesNotContain("-t 0.000", args);
 Assert.Contains("-t 0.100", args);
 }
 
+
+// 段起点吸附：从 packet csv 里挑起点之前最近的关键帧。
+// GOP 5 秒、请求 1810 时实际切点是 1805.023，书签慢 5 秒就是这么来的。
+[Fact]
+public void ParsePreviousKeyframe_PicksLastKeyframeAtOrBeforeStart()
+{
+string csv = "1800.023000,K__\n1801.023000,___\n1805.023000,K__\n1806.023000,___\n1810.023000,K__\n";
+Assert.Equal(1805.023, TrimService.ParsePreviousKeyframe(csv, 1810).Value, 6);
+// 起点正好压在关键帧上（含微秒舍入容差）就吸附到它本身。
+Assert.Equal(1810.023, TrimService.ParsePreviousKeyframe(csv, 1810.023).Value, 6);
+// 起点在第一个关键帧之前：探不到，不吸附。
+Assert.Null(TrimService.ParsePreviousKeyframe(csv, 1799));
+// 空输出 / 坏行不抛，按探不到处理。
+Assert.Null(TrimService.ParsePreviousKeyframe("", 1810));
+Assert.Null(TrimService.ParsePreviousKeyframe("N/A,K__\ngarbage\n", 1810));
+}
+
 }
 }

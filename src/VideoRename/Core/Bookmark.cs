@@ -128,7 +128,9 @@ namespace VideoRename
                     if (t < seg.Start) return null; // 落在段间隙里，输出中不存在
                     return new Entry((long)Math.Round((t - seg.Start + cumulative) * 1000.0), entry.Rest);
                 }
-                cumulative += seg.End - seg.Start;
+                // 累计用该段在产物中的实际时长（concat 按临时段文件时长偏移下一段，
+                // 与段的源时长差一个容器偏移量）；没测到实际时长时退回源时长。
+                cumulative += seg.OutputDuration > 0 ? seg.OutputDuration : seg.Duration;
             }
             return null; // 超出末段结尾（剪尾）：内容被裁掉，书签随之删除
         }
@@ -185,6 +187,11 @@ namespace VideoRename
     {
         public double Start;
         public double End;
+        /// <summary>
+        /// 该段切出后在产物中占的实际时长（秒，临时段文件时长）。
+        /// 0 = 未测，书签累计时退回源时长 Duration。
+        /// </summary>
+        public double OutputDuration;
 
         public Segment(double start, double end)
         {

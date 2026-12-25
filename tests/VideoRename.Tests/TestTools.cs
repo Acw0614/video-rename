@@ -27,6 +27,9 @@ namespace VideoRename.Tests
         private readonly string _log;
         private readonly bool _failFfmpeg;
         public int ProbeCount { get; private set; }
+        // ffprobe 参数原文逐条记录：entries 写法错了（disposition.attached_pic）
+        // 假 JSON 照样吐得出来，只有断言参数本身才能锁住这类回归。
+        public List<string> ProbeArguments { get; } = new List<string>();
 
         public FakeMediaProcessRunner(string log, bool failFfmpeg)
         {
@@ -61,7 +64,11 @@ namespace VideoRename.Tests
 
             bool isProbe = Path.GetFileName(fileName ?? string.Empty)
                 .StartsWith("ffprobe", StringComparison.OrdinalIgnoreCase);
-            if (isProbe) ProbeCount++;
+            if (isProbe)
+            {
+                ProbeCount++;
+                lock (ProbeArguments) ProbeArguments.Add(arguments);
+            }
             return Task.FromResult(isProbe ? Probe(arguments) : Encode(arguments));
         }
 
@@ -71,6 +78,15 @@ namespace VideoRename.Tests
                 return new MediaProcessResult(1, false, false, Array.Empty<byte>(), string.Empty);
 
             string video = LastArgument(arguments);
+            // 关键帧探测（read_intervals）回 <视频>.keyframes 的 csv 原文，
+            // 没备这个文件就回空（= 探不到关键帧，段起点不吸附）。
+            if (arguments != null && arguments.Contains("read_intervals"))
+            {
+                string keyframes = File.Exists(video + ".keyframes")
+                    ? File.ReadAllText(video + ".keyframes")
+                    : string.Empty;
+                return new MediaProcessResult(0, false, false, Encoding.UTF8.GetBytes(keyframes), string.Empty);
+            }
             string json = File.ReadAllText(video + ".json");
             return new MediaProcessResult(0, false, false, Encoding.UTF8.GetBytes(json), string.Empty);
         }
@@ -127,6 +143,7 @@ namespace VideoRename.Tests
         private readonly IMediaProcessRunner savedRunner;
         private readonly FakeMediaProcessRunner fakeRunner;
         public int ProbeCount => fakeRunner.ProbeCount;
+        public List<string> ProbeArguments => fakeRunner.ProbeArguments;
         private readonly int? savedRetryDelay;
         private readonly int? savedSidecarRetryDelay;
 
