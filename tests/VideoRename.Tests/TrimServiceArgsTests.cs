@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using Xunit;
 
 namespace VideoRename.Tests
@@ -214,6 +215,26 @@ Assert.Null(TrimService.ParsePreviousKeyframe(csv, 1799));
 // 空输出 / 坏行不抛，按探不到处理。
 Assert.Null(TrimService.ParsePreviousKeyframe("", 1810));
 Assert.Null(TrimService.ParsePreviousKeyframe("N/A,K__\ngarbage\n", 1810));
+}
+
+// concat list 必须写在系统临时目录、条目绝对路径：ffmpeg 把 list 路径
+// 当 URL 解析，用户目录含 # 时路径被截断（2026-12-25 多段剪辑 exit=-2）。
+[Fact]
+public void WriteConcatList_GoesToTempDir_WithAbsoluteEntries()
+{
+string listPath = TrimService.WriteConcatList(new[]
+{
+@"D:\垃圾箱\Foxy#angel\vc_trim_0.mp4",
+@"D:\垃圾箱\Foxy#angel\vc_trim_1.mp4",
+});
+try
+{
+Assert.StartsWith(Path.GetTempPath(), listPath);
+string text = File.ReadAllText(listPath);
+Assert.Contains(@"file 'D:\垃圾箱\Foxy#angel\vc_trim_0.mp4'", text);
+Assert.Contains(@"file 'D:\垃圾箱\Foxy#angel\vc_trim_1.mp4'", text);
+}
+finally { File.Delete(listPath); }
 }
 
 }

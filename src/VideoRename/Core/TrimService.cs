@@ -109,6 +109,7 @@ namespace VideoRename
             string ext = Path.GetExtension(video).ToLowerInvariant();
             if (string.IsNullOrEmpty(ext)) ext = ".mp4";
             string tmpPrefix = $"vc_trim_{Guid.NewGuid():N}";
+            string listPath = null;
 
             // 清掉上次崩溃留下的同类临时文件，避免越积越多
             CleanStaleTrimFiles(videoDir);
@@ -160,13 +161,10 @@ namespace VideoRename
                     }
                 }
 
-                // 2. concat 合并。list 文件与临时文件同目录，条目用相对文件名，
-                //    避免用户路径里的引号/特殊字符进 concat 解复用器的转义地狱。
-                string listPath = Path.Combine(videoDir, tmpPrefix + ".txt");
-                var sb = new StringBuilder();
-                foreach (string tmp in tmpFiles)
-                    sb.Append("file '").Append(Path.GetFileName(tmp)).AppendLine("'");
-                File.WriteAllText(listPath, sb.ToString());
+                // 2. concat 合并。list 写到系统临时目录、条目用绝对路径：
+                //    ffmpeg 把 list 路径当 URL 解析，目录名含 # 时路径在 # 处
+                //    被截断（2026-12-25 实测），list 放用户目录必中招。
+                listPath = WriteConcatList(tmpFiles);
 
                 string concatArgs = BuildConcatArgs(listPath, ext, outputPath);
 
@@ -212,7 +210,7 @@ namespace VideoRename
             {
                 foreach (string tmp in tmpFilesSafe(videoDir, tmpPrefix))
                     TryDelete(tmp);
-                TryDelete(Path.Combine(videoDir, tmpPrefix + ".txt"));
+                if (listPath != null) TryDelete(listPath);
             }
         }
 
@@ -256,8 +254,7 @@ namespace VideoRename
             MergeProbe.Report probe = MergeProbe.Probe(videos, Media.FindTool("ffprobe.exe"));
             bool reencode = probe.Probed && !probe.SameParameters;
 
-            string outDir = Path.GetDirectoryName(outputPath);
-            string listPath = Path.Combine(outDir ?? ".", "vc_merge_" + Guid.NewGuid().ToString("N") + ".txt");
+            string listPath = null;
             try
             {
                 string args;
@@ -271,10 +268,7 @@ namespace VideoRename
                 }
                 else
                 {
-                    var sb = new StringBuilder();
-                    foreach (string v in videos)
-                        sb.Append("file '").Append(EscapeConcatPath(v)).AppendLine("'");
-                    File.WriteAllText(listPath, sb.ToString());
+                    listPath = WriteConcatList(videos);
                     args = BuildConcatArgs(listPath, Path.GetExtension(outputPath).ToLowerInvariant(), outputPath);
                 }
 
@@ -320,7 +314,7 @@ namespace VideoRename
             }
             finally
             {
-                TryDelete(listPath);
+                if (listPath != null) TryDelete(listPath);
             }
         }
 
@@ -560,6 +554,23 @@ namespace VideoRename
                 return false;
             }
             return true;
+        }
+
+        /// <summary>
+        /// 把 concat list 写到系统临时目录，条目用绝对路径。
+        /// 不能写在用户目录：ffmpeg 把 list 路径当 URL 解析，目录名含 #
+        /// 时路径在 # 处被截断、临时段全找不到（2026-12-25 实测 exit=-2）；
+        /// 条目路径含 # 本身没事（单引号包裹内不解析），实测通过。
+        /// </summary>
+        internal static string WriteConcatList(IEnumerable<string> files)
+        {
+            var sb = new StringBuilder();
+            foreach (string f in files)
+                sb.Append("file '").Append(EscapeConcatPath(Path.GetFullPath(f))).AppendLine("'");
+            string listPath = Path.Combine(Path.GetTempPath(),
+                "vc_concat_" + Guid.NewGuid().ToString("N") + ".txt");
+            File.WriteAllText(listPath, sb.ToString());
+            return listPath;
         }
 
         /// <summary>concat 解复用器里的路径转义：单引号包裹，内部单引号写成 '\''。</summary>
